@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="投字" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <title>CursorCast · 投字</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="topbar-main">
+          <div class="brand-group">
+            <span id="pc-dot" class="status-dot offline" aria-label="PC 状态"></span>
+            <span class="brand-title">投字</span>
+            <span id="pc-status-text" class="status-text">检测中…</span>
+          </div>
+          <div class="topbar-actions">
+            <span id="delivery-badge" class="delivery-badge" aria-live="polite"></span>
+            <button id="btn-wakelock" type="button" class="icon-pill" title="屏幕常亮">常亮:关</button>
+            <button id="btn-history" type="button" class="icon-pill" title="最近发送">历史</button>
+            <button id="btn-pair" type="button" class="icon-pill" title="配对密钥">配对</button>
+          </div>
+        </div>
+        <div class="topbar-secondary">
+          <button id="toggle-strip-punct" type="button" class="toggle-chip">剥离句末标点</button>
+          <button id="toggle-enter-send" type="button" class="toggle-chip">回车发送</button>
+          <div class="suffix-group" role="group" aria-label="尾部追加">
+            <span class="suffix-label">尾部</span>
+            <button type="button" class="pill-opt" data-suffix="none">无</button>
+            <button type="button" class="pill-opt" data-suffix="space">空格</button>
+            <button type="button" class="pill-opt" data-suffix="enter">回车</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="composer-area" id="composer-area">
+        <textarea
+          id="input-box"
+          class="input-box"
+          placeholder="点击键盘语音麦克风口述，或直接输入文字，点击右下角「投字」上屏…"
+          enterkeyhint="send"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+        ></textarea>
+      </main>
+
+      <footer class="toolbar">
+        <div class="toolbar-zone remote-zone" aria-label="远端电脑按键">
+          <span class="zone-tag">电脑</span>
+          <button id="btn-remote-enter" type="button" class="tool-btn">回车</button>
+          <button id="btn-remote-backspace" type="button" class="tool-btn">退格</button>
+          <button id="btn-remote-undo" type="button" class="tool-btn">撤回</button>
+        </div>
+        <div class="toolbar-zone local-zone" aria-label="本地草稿与发送">
+          <button id="btn-clear-draft" type="button" class="tool-btn ghost-btn">清空草稿</button>
+          <button id="btn-send" type="button" class="send-btn">投字</button>
+        </div>
+      </footer>
+    </div>
+
+    <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+      <div id="modal-pair" class="modal-card hidden">
+        <h2>配对主密钥</h2>
+        <p class="modal-desc">请输入由服务端 <code>--init</code> 生成的 256-bit Base64URL 主密钥 <code>M</code>，或直接通过配对链接打开。</p>
+        <input id="pair-key-input" type="password" class="modal-input" placeholder="粘贴主密钥 M（Base64URL）" autocomplete="off" />
+        <p id="pair-error" class="modal-error"></p>
+        <div class="modal-actions">
+          <button id="btn-pair-clear" type="button" class="tool-btn ghost-btn">清除本地密钥</button>
+          <button id="btn-pair-cancel" type="button" class="tool-btn">取消</button>
+          <button id="btn-pair-save" type="button" class="send-btn">保存配对</button>
+        </div>
+      </div>
+
+      <div id="modal-history" class="modal-card hidden">
+        <div class="modal-header-row">
+          <h2>最近 10 条发送记录</h2>
+          <button id="btn-history-close" type="button" class="tool-btn">关闭</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

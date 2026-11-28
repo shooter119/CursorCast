@@ -6,6 +6,8 @@ web/node_modules/
 web/dist/
 client-win/bin/
 client-win/obj/
+client-win/tests/bin/
+client-win/tests/obj/
 
 # Local secrets & configs
 server.json

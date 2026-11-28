@@ -1,0 +1,10 @@
+{
+  "listen_addr": "127.0.0.1:8787",
+  "secret_prefix": "REPLACE_WITH_32_HEX_CHARS_FROM_INIT",
+  "auth_key": "REPLACE_WITH_DERIVED_K_AUTH_FROM_INIT",
+  "trust_proxy_headers": true,
+  "max_auth_failures": 10,
+  "failure_window_sec": 300,
+  "ban_duration_sec": 900,
+  "presence_timeout_sec": 28
+}

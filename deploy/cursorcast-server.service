@@ -1,0 +1,21 @@
+[Unit]
+Description=CursorCast (投字) Stateless Encrypted Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cursorcast
+Group=cursorcast
+WorkingDirectory=/opt/cursorcast
+ExecStart=/opt/cursorcast/cursorcast-server --config /opt/cursorcast/server.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/cursorcast
+
+[Install]
+WantedBy=multi-user.target

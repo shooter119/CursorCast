@@ -1,0 +1,7 @@
+{
+  "server_url": "https://input.meiyou.xyz/REPLACE_WITH_SECRET_PREFIX",
+  "master_key": "REPLACE_WITH_BASE64URL_MASTER_KEY_M",
+  "poll_timeout_sec": 20,
+  "clipboard_fallback_length": 120,
+  "protect_non_text_clip": true
+}
