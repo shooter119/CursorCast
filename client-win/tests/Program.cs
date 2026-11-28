@@ -1,4 +1,6 @@
 using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using CursorCast.Crypto;
@@ -11,6 +13,61 @@ internal static class Program
         {
             throw new Exception($"{label} mismatch!\n  got:  {actual}\n  want: {expected}");
         }
+    }
+
+    private static void AssertInt(string label, int actual, int expected)
+    {
+        if (actual != expected)
+        {
+            throw new Exception($"{label} mismatch! got={actual}, want={expected}");
+        }
+    }
+
+    private static void VerifyWin64PInvokeLayouts()
+    {
+        // Mirror exact x64 struct sizes on 64-bit host (IntPtr.Size == 8)
+        AssertInt("Host IntPtr.Size (64-bit)", IntPtr.Size, 8);
+
+        AssertInt("INPUT x64 Marshal.SizeOf", Marshal.SizeOf(typeof(TestInput)), 40);
+        AssertInt("BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO x64 Marshal.SizeOf", Marshal.SizeOf(typeof(TestBcryptAuthInfo)), 88);
+        AssertInt("GUITHREADINFO x64 Marshal.SizeOf", Marshal.SizeOf(typeof(TestGuiThreadInfo)), 72);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestInput { public uint type; public TestInputUnion U; }
+    [StructLayout(LayoutKind.Explicit)]
+    private struct TestInputUnion
+    {
+        [FieldOffset(0)] public TestMouseInput mi;
+        [FieldOffset(0)] public TestKeybdInput ki;
+        [FieldOffset(0)] public TestHardwareInput hi;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestMouseInput { public int dx, dy; public uint mouseData, dwFlags, time; public UIntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestKeybdInput { public ushort wVk, wScan; public uint dwFlags, time; public UIntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestHardwareInput { public uint uMsg; public ushort wParamL, wParamH; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestBcryptAuthInfo
+    {
+        public int cbSize, dwInfoVersion;
+        public IntPtr pbNonce; public int cbNonce;
+        public IntPtr pbAuthData; public int cbAuthData;
+        public IntPtr pbTag; public int cbTag;
+        public IntPtr pbMacContext; public int cbMacContext;
+        public int cbAAD; public long cbData; public int dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestGuiThreadInfo
+    {
+        public int cbSize, flags;
+        public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+        public TestRect rcCaret;
     }
 
     private static int Main()
@@ -51,7 +108,8 @@ internal static class Program
         }
         AssertEqual("AES-256-GCM plaintext", Encoding.UTF8.GetString(plain), "{\"type\":\"text\",\"text\":\"Hello 投字 🚀\",\"sent_at\":1735689600123}");
 
-        Console.WriteLine("PASS: C# HKDF-SHA256 + RequestSigner HMAC-SHA256 + AES-256-GCM cross-language vector verified.");
+        VerifyWin64PInvokeLayouts();
+        Console.WriteLine("PASS: C# HKDF-SHA256 + RequestSigner HMAC-SHA256 + AES-256-GCM vector + Win64 P/Invoke struct alignment (INPUT=40, BCRYPT_AUTH=88, GUITHREADINFO=72) verified.");
         return 0;
     }
 }

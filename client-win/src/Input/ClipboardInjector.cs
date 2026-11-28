@@ -168,6 +168,7 @@ namespace CursorCast.Input
                 return UnicodeInjector.InjectText(text);
             }
 
+            bool clipboardOpen = true;
             try
             {
                 bool hasText = IsClipboardFormatAvailable(CF_UNICODETEXT);
@@ -177,6 +178,7 @@ namespace CursorCast.Input
                 {
                     // Non-text clipboard (image/file/OLE): never clobber it; degrade to Unicode SendInput.
                     CloseClipboard();
+                    clipboardOpen = false;
                     return UnicodeInjector.InjectText(text);
                 }
 
@@ -219,7 +221,10 @@ namespace CursorCast.Input
             }
             finally
             {
-                CloseClipboard();
+                if (clipboardOpen)
+                {
+                    CloseClipboard();
+                }
             }
 
             InjectStatus pasteStatus = UnicodeInjector.SendCtrlV();
