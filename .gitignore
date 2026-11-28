@@ -1,0 +1,19 @@
+# Build artifacts
+bin/
+dist/
+server/webdist/
+web/node_modules/
+web/dist/
+client-win/bin/
+client-win/obj/
+
+# Local secrets & configs
+server.json
+cursorcast.json
+*.local.json
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
