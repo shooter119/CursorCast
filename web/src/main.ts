@@ -4,12 +4,18 @@ import { ComposerController } from './composer';
 import { initViewportLock } from './viewport';
 
 function registerServiceWorker(): void {
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
-        // SW registration is optional on non-HTTPS localhost dev
-      });
+  if (!('serviceWorker' in navigator)) {
+    return;
+  }
+  const doRegister = (): void => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+      // SW registration is optional on non-HTTPS localhost dev
     });
+  };
+  if (document.readyState === 'complete') {
+    doRegister();
+  } else {
+    window.addEventListener('load', doRegister, { once: true });
   }
 }
 

@@ -39,6 +39,8 @@ export class ComposerController {
   private history: string[] = [];
   private isComposing = false;
   private pendingSendAfterCompose = false;
+  private isSending = false;
+  private pendingSendAfterCurrent = false;
   private composeFallbackTimer: number | null = null;
   private lastUndoAt = 0;
   private wakeLockSentinel: WakeLockSentinel | null = null;
@@ -165,17 +167,68 @@ export class ComposerController {
   }
 
   /**
-   * Bind a button so tapping it NEVER dismisses the mobile soft keyboard.
-   * Uses non-passive pointerdown + touchstart preventDefault().
+   * Bind a button so tapping it NEVER dismisses the mobile soft keyboard,
+   * while remaining reliably clickable on iOS Safari, Android Chrome, desktop mouse,
+   * and assistive keyboard (Tab + Enter/Space).
    */
   private bindKeepKeyboardButton(el: HTMLElement, handler: () => void): void {
-    const suppressBlur = (ev: Event): void => {
-      ev.preventDefault();
-    };
-    el.addEventListener('pointerdown', suppressBlur, { passive: false });
-    el.addEventListener('touchstart', suppressBlur, { passive: false });
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
+    let activeTouchId: number | null = null;
+    let lastTouchHandledAt = 0;
+
+    el.addEventListener(
+      'touchstart',
+      (ev: TouchEvent) => {
+        ev.preventDefault();
+        if (activeTouchId === null && ev.changedTouches.length > 0) {
+          activeTouchId = ev.changedTouches[0].identifier;
+          el.classList.add('pressed');
+        }
+      },
+      { passive: false }
+    );
+
+    el.addEventListener('touchend', (ev: TouchEvent) => {
+      if (activeTouchId === null) return;
+      for (let i = 0; i < ev.changedTouches.length; i++) {
+        const t = ev.changedTouches[i];
+        if (t.identifier === activeTouchId) {
+          activeTouchId = null;
+          el.classList.remove('pressed');
+          const rect = el.getBoundingClientRect();
+          const inside =
+            t.clientX >= rect.left &&
+            t.clientX <= rect.right &&
+            t.clientY >= rect.top &&
+            t.clientY <= rect.bottom;
+          if (inside) {
+            lastTouchHandledAt = Date.now();
+            handler();
+          }
+          break;
+        }
+      }
+    });
+
+    el.addEventListener('touchcancel', () => {
+      activeTouchId = null;
+      el.classList.remove('pressed');
+    });
+
+    el.addEventListener(
+      'pointerdown',
+      (ev: PointerEvent) => {
+        if (ev.pointerType !== 'touch') {
+          ev.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    el.addEventListener('click', (ev: MouseEvent) => {
+      if (Date.now() - lastTouchHandledAt < 500) {
+        ev.preventDefault();
+        return;
+      }
       handler();
     });
   }
@@ -346,6 +399,13 @@ export class ComposerController {
     }
 
     const fromDraft = overrideText === undefined;
+    if (this.isSending) {
+      if (fromDraft) {
+        this.pendingSendAfterCurrent = true;
+      }
+      return;
+    }
+
     // Capture exact raw snapshot from textarea WITHOUT disabling or locking it
     const rawSnapshot = fromDraft ? this.textarea.value : overrideText;
     if (!rawSnapshot || rawSnapshot.trim().length === 0) {
@@ -357,7 +417,9 @@ export class ComposerController {
       return;
     }
 
+    this.isSending = true;
     this.showBadge('发送中…', false);
+    let delivered = false;
 
     try {
       const res = await this.api.sendEncrypted({
@@ -365,10 +427,23 @@ export class ComposerController {
         text: finalText,
         sent_at: Date.now(),
       });
+      delivered = res.status === 'injected';
       this.handleDeliveryResult(res, rawSnapshot, finalText, fromDraft);
     } catch (err) {
       this.triggerPulse(false);
       this.showBadge(err instanceof Error ? err.message : '网络异常', true);
+    } finally {
+      this.isSending = false;
+      const shouldFlushPending = this.pendingSendAfterCurrent;
+      this.pendingSendAfterCurrent = false;
+      if (
+        shouldFlushPending &&
+        delivered &&
+        !this.isComposing &&
+        this.textarea.value.trim().length > 0
+      ) {
+        setTimeout(() => void this.executeSend(), 0);
+      }
     }
   }
 

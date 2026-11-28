@@ -122,13 +122,15 @@ namespace CursorCast.Input
             return hMem;
         }
 
-        private static void SetDataOrFree(uint format, IntPtr hMem)
+        private static bool SetDataOrFree(uint format, IntPtr hMem)
         {
-            if (hMem == IntPtr.Zero) return;
+            if (hMem == IntPtr.Zero) return false;
             if (SetClipboardData(format, hMem) == IntPtr.Zero)
             {
                 GlobalFree(hMem);
+                return false;
             }
+            return true;
         }
 
         public static InjectStatus InjectText(string text, bool protectNonTextClip)
@@ -205,18 +207,28 @@ namespace CursorCast.Input
 
                 EmptyClipboard();
                 string normalized = text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
-                SetDataOrFree(CF_UNICODETEXT, AllocUnicodeGlobal(normalized));
+                if (!SetDataOrFree(CF_UNICODETEXT, AllocUnicodeGlobal(normalized)))
+                {
+                    CloseClipboard();
+                    clipboardOpen = false;
+                    return UnicodeInjector.InjectText(text);
+                }
 
-                // Exclude from Windows Clipboard History & cloud sync in the exact same transaction
+                // Exclude from Windows Clipboard History, monitor processing & cloud sync in the same transaction
                 uint fmtExcludeMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
                 if (fmtExcludeMonitor != 0)
                 {
-                    SetDataOrFree(fmtExcludeMonitor, AllocDwordGlobal(1));
+                    SetDataOrFree(fmtExcludeMonitor, AllocDwordGlobal(0));
                 }
                 uint fmtCanIncludeHistory = RegisterClipboardFormat("CanIncludeInClipboardHistory");
                 if (fmtCanIncludeHistory != 0)
                 {
                     SetDataOrFree(fmtCanIncludeHistory, AllocDwordGlobal(0));
+                }
+                uint fmtCanUploadCloud = RegisterClipboardFormat("CanUploadClipboardDataToCloud");
+                if (fmtCanUploadCloud != 0)
+                {
+                    SetDataOrFree(fmtCanUploadCloud, AllocDwordGlobal(0));
                 }
             }
             finally

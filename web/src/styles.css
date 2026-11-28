@@ -259,8 +259,18 @@ body {
   touch-action: manipulation;
 }
 
-.send-btn:active {
+.send-btn:active,
+.send-btn.pressed {
   background: var(--accent-strong);
+  transform: scale(0.98);
+}
+
+.tool-btn.pressed,
+.icon-pill.pressed,
+.toggle-chip.pressed,
+.pill-opt.pressed {
+  opacity: 0.78;
+  transform: scale(0.97);
 }
 
 .modal-backdrop {

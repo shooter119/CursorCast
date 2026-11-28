@@ -28,8 +28,9 @@ const (
 	RoleMobile  = "mobile"
 	RoleDesktop = "desktop"
 
-	MaxClockSkew = 60 * time.Second
-	NonceTTL     = 120 * time.Second
+	MaxClockSkew             = 60 * time.Second
+	NonceTTL                 = 120 * time.Second
+	DefaultMaxTrackedEntries = 10000
 )
 
 // HKDFSHA256 implements RFC 5869 HKDF with SHA-256 using only Go stdlib.
@@ -102,6 +103,7 @@ type VerifierOptions struct {
 	MaxFailures       int
 	FailureWindow     time.Duration
 	BanDuration       time.Duration
+	MaxTrackedEntries int
 	Now               func() time.Time
 }
 
@@ -111,6 +113,7 @@ type Verifier struct {
 	maxFailures   int
 	failureWindow time.Duration
 	banDuration   time.Duration
+	maxTracked    int
 	now           func() time.Time
 
 	mu          sync.Mutex
@@ -133,6 +136,9 @@ func NewVerifier(authKey []byte, opts VerifierOptions) (*Verifier, error) {
 	if opts.BanDuration <= 0 {
 		opts.BanDuration = 15 * time.Minute
 	}
+	if opts.MaxTrackedEntries <= 0 {
+		opts.MaxTrackedEntries = DefaultMaxTrackedEntries
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -144,6 +150,7 @@ func NewVerifier(authKey []byte, opts VerifierOptions) (*Verifier, error) {
 		maxFailures:   opts.MaxFailures,
 		failureWindow: opts.FailureWindow,
 		banDuration:   opts.BanDuration,
+		maxTracked:    opts.MaxTrackedEntries,
 		now:           opts.Now,
 		nonces:        make(map[string]time.Time),
 		ipFailures:    make(map[string][]time.Time),
@@ -235,6 +242,12 @@ func (v *Verifier) Verify(r *http.Request, body []byte, expectedRole string) (in
 		v.mu.Unlock()
 		return fail(http.StatusUnauthorized, "replayed nonce")
 	}
+	if len(v.nonces) >= v.maxTracked {
+		v.evictExpiredLocked(now)
+		if len(v.nonces) >= v.maxTracked {
+			v.evictOldestTimeMapLocked(v.nonces)
+		}
+	}
 	v.nonces[nonce] = now.Add(NonceTTL)
 	v.mu.Unlock()
 
@@ -255,17 +268,62 @@ func (v *Verifier) recordFailure(ip string, now time.Time) {
 	}
 	kept = append(kept, now)
 	if len(kept) >= v.maxFailures {
+		if len(v.ipBans) >= v.maxTracked {
+			v.evictExpiredLocked(now)
+			if len(v.ipBans) >= v.maxTracked {
+				v.evictOldestTimeMapLocked(v.ipBans)
+			}
+		}
 		v.ipBans[ip] = now.Add(v.banDuration)
 		delete(v.ipFailures, ip)
 		return
 	}
+	if _, exists := v.ipFailures[ip]; !exists && len(v.ipFailures) >= v.maxTracked {
+		v.evictExpiredLocked(now)
+		if len(v.ipFailures) >= v.maxTracked {
+			v.evictOldestFailureIPLocked()
+		}
+	}
 	v.ipFailures[ip] = kept
 }
 
-func (v *Verifier) maybeCleanupLocked(now time.Time) {
-	if now.Sub(v.lastCleanup) < 30*time.Second {
-		return
+func (v *Verifier) evictOldestTimeMapLocked(m map[string]time.Time) {
+	var oldestKey string
+	var oldestTime time.Time
+	first := true
+	for k, t := range m {
+		if first || t.Before(oldestTime) {
+			oldestKey = k
+			oldestTime = t
+			first = false
+		}
 	}
+	if !first {
+		delete(m, oldestKey)
+	}
+}
+
+func (v *Verifier) evictOldestFailureIPLocked() {
+	var oldestIP string
+	var oldestTime time.Time
+	first := true
+	for ip, ts := range v.ipFailures {
+		var latest time.Time
+		if len(ts) > 0 {
+			latest = ts[len(ts)-1]
+		}
+		if first || latest.Before(oldestTime) {
+			oldestIP = ip
+			oldestTime = latest
+			first = false
+		}
+	}
+	if !first {
+		delete(v.ipFailures, oldestIP)
+	}
+}
+
+func (v *Verifier) evictExpiredLocked(now time.Time) {
 	v.lastCleanup = now
 	for k, exp := range v.nonces {
 		if !now.Before(exp) {
@@ -291,4 +349,11 @@ func (v *Verifier) maybeCleanupLocked(now time.Time) {
 			v.ipFailures[ip] = kept
 		}
 	}
+}
+
+func (v *Verifier) maybeCleanupLocked(now time.Time) {
+	if now.Sub(v.lastCleanup) < 30*time.Second {
+		return
+	}
+	v.evictExpiredLocked(now)
 }

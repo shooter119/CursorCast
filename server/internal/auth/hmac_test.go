@@ -131,3 +131,62 @@ func TestVerifierReplaySkewAndIPBan(t *testing.T) {
 		t.Fatalf("expected 200 on other IP, got %d (%v)", code, err)
 	}
 }
+
+func TestVerifierBoundedMaps(t *testing.T) {
+	kAuth, _ := DecodeBase64URL("zwguRHY3IC4ljAch45qc_a6uGNoz7lKYN4XFLELIvac")
+	now := time.Unix(1735689600, 0)
+	const capLimit = 5
+	v, err := NewVerifier(kAuth, VerifierOptions{
+		TrustProxyHeaders: true,
+		MaxFailures:       2,
+		FailureWindow:     5 * time.Minute,
+		BanDuration:       15 * time.Minute,
+		MaxTrackedEntries: capLimit,
+		Now:               func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	body := []byte(`{}`)
+	// Flood valid nonces beyond capLimit
+	for i := 0; i < 12; i++ {
+		now = now.Add(time.Second)
+		ts := "1735689600"
+		nonce := "nonce-bounded-000" + string(rune('a'+i))
+		sig := SignRequest(kAuth, "POST", "/pref/api/v1/messages", ts, nonce, body)
+		r := httptest.NewRequest(http.MethodPost, "/pref/api/v1/messages", nil)
+		r.Header.Set(HeaderRole, RoleMobile)
+		r.Header.Set(HeaderTimestamp, ts)
+		r.Header.Set(HeaderNonce, nonce)
+		r.Header.Set(HeaderSignature, sig)
+		r.Header.Set("X-Real-IP", "10.0.0.1")
+		if code, err := v.Verify(r, body, RoleMobile); err != nil || code != http.StatusOK {
+			t.Fatalf("nonce %d failed: %d %v", i, code, err)
+		}
+	}
+	if len(v.nonces) > capLimit {
+		t.Fatalf("nonces exceeded cap %d: got %d", capLimit, len(v.nonces))
+	}
+
+	// Flood distinct failing IPs to exercise ipFailures and ipBans caps
+	for i := 0; i < 15; i++ {
+		now = now.Add(time.Second)
+		ip := "192.0.2." + string(rune('1'+(i%9))) + string(rune('0'+(i/9)))
+		for attempt := 0; attempt < 2; attempt++ {
+			r := httptest.NewRequest(http.MethodPost, "/pref/api/v1/messages", nil)
+			r.Header.Set(HeaderRole, RoleMobile)
+			r.Header.Set(HeaderTimestamp, "1735689600")
+			r.Header.Set(HeaderNonce, "nonce-bad-00000001")
+			r.Header.Set(HeaderSignature, "deadbeef")
+			r.Header.Set("X-Real-IP", ip)
+			_, _ = v.Verify(r, body, RoleMobile)
+		}
+	}
+	if len(v.ipFailures) > capLimit {
+		t.Fatalf("ipFailures exceeded cap %d: got %d", capLimit, len(v.ipFailures))
+	}
+	if len(v.ipBans) > capLimit {
+		t.Fatalf("ipBans exceeded cap %d: got %d", capLimit, len(v.ipBans))
+	}
+}

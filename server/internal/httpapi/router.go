@@ -90,17 +90,15 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func readLimitedBody(r *http.Request) ([]byte, error) {
+func readLimitedBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 	defer r.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
+	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		return nil, err
-	}
-	if len(data) > MaxBodyBytes {
-		return nil, errors.New("body too large")
 	}
 	return data, nil
 }
@@ -113,9 +111,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (rt *Router) authenticate(w http.ResponseWriter, r *http.Request, expectedRole string) ([]byte, bool) {
-	body, err := readLimitedBody(r)
+	body, err := readLimitedBody(w, r)
 	if err != nil {
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+		}
 		return nil, false
 	}
 	code, err := rt.verifier.Verify(r, body, expectedRole)

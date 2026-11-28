@@ -3,6 +3,7 @@
   "secret_prefix": "REPLACE_WITH_32_HEX_CHARS_FROM_INIT",
   "auth_key": "REPLACE_WITH_DERIVED_K_AUTH_FROM_INIT",
   "trust_proxy_headers": true,
+  "_trust_proxy_note": "仅当 listen_addr 绑定 127.0.0.1 且前置受控 Nginx 覆盖设置 X-Real-IP $remote_addr 时才保持 true；直连公网务必改为 false",
   "max_auth_failures": 10,
   "failure_window_sec": 300,
   "ban_duration_sec": 900,

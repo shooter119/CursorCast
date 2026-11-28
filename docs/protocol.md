@@ -62,6 +62,8 @@ METHOD + "\n" + PATH + "\n" + TIMESTAMP + "\n" + NONCE + "\n" + SHA256_HEX(RAW_B
 ### IP 失败限流与拉黑
 
 - 同源 IP（可配置信任反代头 `X-Real-IP` / `X-Forwarded-For`）在 5 分钟窗口内累计鉴权失败达到阈值（默认 10 次），服务端将该 IP 内存拉黑 15 分钟，拉黑期间静默返回 `429 Too Many Requests`（无详细信息）。
+- **反代信任边界**：仅当服务端 `listen_addr` 严格绑定本机回环 `127.0.0.1` 且前置受控 Nginx 强制覆盖 `proxy_set_header X-Real-IP $remote_addr;` 时，才允许开启 `trust_proxy_headers: true`；若直接暴露公网端口必须设为 `false`，防止客户端伪造请求头绕过 IP 拉黑。
+- **内存容量保护**：服务端 `nonces`、`ipFailures`、`ipBans` 均设置 10,000 条硬容量上限，超限时优先淘汰过期条目与最早记录，防止公网扫描引发内存无限增长。
 
 ---
 

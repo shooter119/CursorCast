@@ -66,7 +66,8 @@ make all
 
 ### 2. 配置 Nginx 与 systemd
 
-- 参考 [deploy/nginx-cursorcast.conf](deploy/nginx-cursorcast.conf) 配置 HTTPS 反代（务必保留 `proxy_buffering off; proxy_cache off; proxy_read_timeout 30s;`）。
+- 参考 [deploy/nginx-cursorcast.conf](deploy/nginx-cursorcast.conf) 配置 HTTPS 反代（务必保留 `proxy_buffering off; proxy_cache off; proxy_read_timeout 30s;` 与 `proxy_set_header X-Real-IP $remote_addr;`）。
+- **安全边界提示**：`server.json` 中的 `trust_proxy_headers: true` 仅在 `listen_addr` 绑定 `127.0.0.1` 且前置受控 Nginx 覆盖 `X-Real-IP` 时启用；若不经反代直接暴露端口，必须将其设为 `false`。
 - 参考 [deploy/cursorcast-server.service](deploy/cursorcast-server.service) 启用 systemd 守护进程。
 
 ### 3. 手机端配对

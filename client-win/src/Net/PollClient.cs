@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -38,7 +39,6 @@ namespace CursorCast.Net
 
         private readonly Queue<string> _seenOrder = new Queue<string>(DedupCapacity);
         private readonly HashSet<string> _seenSet = new HashSet<string>();
-        private long _lastSeq = 0;
 
         private CancellationTokenSource _cts;
         private Task _loopTask;
@@ -74,8 +74,15 @@ namespace CursorCast.Net
             _dispatcher = dispatcher;
             _onStateChanged = onStateChanged;
 
-            // Enforce TLS 1.2+ (12288 = TLS 1.3 on modern Windows)
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
+            // Always enable TLS 1.2; best-effort TLS 1.3 (12288) without throwing on Win10 1809-21H2
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288;
+            }
+            catch
+            {
+            }
 
             byte[] masterKey = Hkdf.Base64UrlDecode(config.master_key);
             byte[] kAuth;
@@ -119,7 +126,7 @@ namespace CursorCast.Net
                     bool locked = _lockMonitor.IsWorkstationLocked();
                     string stateStr = locked ? "locked" : "online";
                     int timeoutSec = locked ? 5 : _config.poll_timeout_sec;
-                    string reqBody = "{\"state\":\"" + stateStr + "\",\"timeout_sec\":" + timeoutSec + "}";
+                    string reqBody = "{\"state\":\"" + stateStr + "\",\"timeout_sec\":" + timeoutSec.ToString(CultureInfo.InvariantCulture) + "}";
 
                     HttpResponseMessage resp = await PostSignedAsync(_pollUrl, _pollPath, reqBody, ct).ConfigureAwait(false);
                     using (resp)
@@ -170,7 +177,7 @@ namespace CursorCast.Net
                 return;
             }
 
-            if (IsDuplicate(msg.msg_id, msg.seq))
+            if (IsDuplicate(msg.msg_id))
             {
                 await SendAckAsync(msg.msg_id, "duplicate", "", ct).ConfigureAwait(false);
                 return;
@@ -181,7 +188,7 @@ namespace CursorCast.Net
             {
                 byte[] iv = Hkdf.Base64UrlDecode(msg.iv);
                 byte[] ctWithTag = Hkdf.Base64UrlDecode(msg.ciphertext);
-                byte[] aad = Encoding.UTF8.GetBytes(msg.msg_id + ":" + msg.seq);
+                byte[] aad = Encoding.UTF8.GetBytes(msg.msg_id + ":" + msg.seq.ToString(CultureInfo.InvariantCulture));
                 byte[] plainBytes = AesGcmCng.Decrypt(_encKey, iv, ctWithTag, aad);
                 string plainJson = Encoding.UTF8.GetString(plainBytes);
                 payload = serializer.Deserialize<PlainPayloadDto>(plainJson);
@@ -196,7 +203,7 @@ namespace CursorCast.Net
                 return;
             }
 
-            RecordSeen(msg.msg_id, msg.seq);
+            RecordSeen(msg.msg_id);
 
             DispatchResult result;
             if (string.Equals(payload.type, "key", StringComparison.OrdinalIgnoreCase))
@@ -211,24 +218,12 @@ namespace CursorCast.Net
             await SendAckAsync(msg.msg_id, result.Status, result.Detail ?? "", ct).ConfigureAwait(false);
         }
 
-        private bool IsDuplicate(string msgId, long seq)
+        private bool IsDuplicate(string msgId)
         {
-            if (_seenSet.Contains(msgId))
-            {
-                return true;
-            }
-            if (seq > 0 && seq <= _lastSeq && _seenSet.Count > 0)
-            {
-                // Allow a fresh mobile session (seq reset to 1) while blocking stale replays
-                if (_lastSeq - seq < 32)
-                {
-                    return true;
-                }
-            }
-            return false;
+            return _seenSet.Contains(msgId);
         }
 
-        private void RecordSeen(string msgId, long seq)
+        private void RecordSeen(string msgId)
         {
             if (_seenSet.Add(msgId))
             {
@@ -238,10 +233,6 @@ namespace CursorCast.Net
                     string oldest = _seenOrder.Dequeue();
                     _seenSet.Remove(oldest);
                 }
-            }
-            if (seq > 0)
-            {
-                _lastSeq = seq;
             }
         }
 
@@ -269,7 +260,7 @@ namespace CursorCast.Net
         private Task<HttpResponseMessage> PostSignedAsync(string url, string path, string jsonBody, CancellationToken ct)
         {
             byte[] bodyBytes = Encoding.UTF8.GetBytes(jsonBody);
-            string ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+            string ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
             string nonce = RequestSigner.GenerateNonce();
             string sig = _signer.Sign("POST", path, ts, nonce, bodyBytes);
 

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using CursorCast.Input;
@@ -14,6 +15,9 @@ namespace CursorCast
     /// </summary>
     public sealed class TrayApp : ApplicationContext
     {
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
         private readonly NotifyIcon _trayIcon;
         private readonly ToolStripMenuItem _statusItem;
         private readonly ToolStripMenuItem _pauseItem;
@@ -22,6 +26,7 @@ namespace CursorCast
         private readonly PollClient _pollClient;
         private readonly SynchronizationContext _uiSync;
         private ConnectionState _connState = ConnectionState.Reconnecting;
+        private volatile bool _disposed;
 
         public TrayApp()
         {
@@ -82,8 +87,10 @@ namespace CursorCast
 
         private void OnConnectionStateChanged(ConnectionState state)
         {
+            if (_disposed) return;
             _uiSync.Post(_ =>
             {
+                if (_disposed) return;
                 _connState = state;
                 UpdateStatusUi();
             }, null);
@@ -91,11 +98,17 @@ namespace CursorCast
 
         private void OnLockChanged(bool locked)
         {
-            _uiSync.Post(_ => UpdateStatusUi(), null);
+            if (_disposed) return;
+            _uiSync.Post(_ =>
+            {
+                if (_disposed) return;
+                UpdateStatusUi();
+            }, null);
         }
 
         private void OnTogglePause(object sender, EventArgs e)
         {
+            if (_disposed) return;
             _dispatcher.IsPaused = !_dispatcher.IsPaused;
             _pauseItem.Text = _dispatcher.IsPaused ? "恢复接收" : "暂停接收";
             UpdateStatusUi();
@@ -119,6 +132,7 @@ namespace CursorCast
 
         private void UpdateStatusUi()
         {
+            if (_disposed) return;
             string label;
             if (_connState == ConnectionState.Unconfigured)
             {
@@ -147,8 +161,10 @@ namespace CursorCast
 
         private void ShowBalloonSafe(string title, string text)
         {
+            if (_disposed) return;
             _uiSync.Post(_ =>
             {
+                if (_disposed) return;
                 try
                 {
                     _trayIcon.ShowBalloonTip(3500, title, text, ToolTipIcon.Info);
@@ -176,17 +192,32 @@ namespace CursorCast
                     g.FillRectangle(brush, 8, 7, 4, 2);
                 }
                 IntPtr hIcon = bmp.GetHicon();
-                return Icon.FromHandle(hIcon);
+                try
+                {
+                    using (var rawIcon = Icon.FromHandle(hIcon))
+                    {
+                        return (Icon)rawIcon.Clone();
+                    }
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
             }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !_disposed)
             {
+                _disposed = true;
+                _lockMonitor.LockStateChanged -= OnLockChanged;
                 if (_pollClient != null) _pollClient.Dispose();
                 _lockMonitor.Dispose();
                 _trayIcon.Visible = false;
+                Icon iconToDispose = _trayIcon.Icon;
+                _trayIcon.Icon = null;
+                if (iconToDispose != null) iconToDispose.Dispose();
                 _trayIcon.Dispose();
             }
             base.Dispose(disposing);

@@ -177,3 +177,14 @@ func TestEndToEndLongPollAndSyncAck(t *testing.T) {
 
 	<-pollDone
 }
+
+func TestOversizedBodyReturns413(t *testing.T) {
+	rt, kAuth, prefix := newTestRouter(t)
+	msgPath := "/" + prefix + "/api/v1/messages"
+	oversized := bytes.Repeat([]byte("a"), MaxBodyBytes+1024)
+	rec := httptest.NewRecorder()
+	rt.ServeHTTP(rec, signedRequest(t, kAuth, auth.RoleMobile, http.MethodPost, msgPath, oversized, "nonce-oversized-01"))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized body, got %d", rec.Code)
+	}
+}
