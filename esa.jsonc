@@ -1,7 +1,7 @@
 {
   "name": "cursorcast",
   "installCommand": "cd web && npm install",
-  "buildCommand": "cd web && npm run build",
+  "buildCommand": "cd web && npm install && npm run build",
   "assets": {
     "directory": "./server/webdist",
     "notFoundStrategy": "singlePageApplication"
