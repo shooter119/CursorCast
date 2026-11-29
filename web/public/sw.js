@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cursorcast-shell-v2';
+const CACHE_NAME = 'cursorcast-shell-v3';
 const SHELL_URLS = ['./', './index.html', './manifest.json', './icons/icon.svg'];
 
 self.addEventListener('install', (event) => {

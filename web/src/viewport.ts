@@ -1,7 +1,7 @@
 /**
  * Locks the upper-half visible area to `window.visualViewport` so iOS Safari/PWA
  * never shifts the composer off-screen when the soft keyboard is open.
- * Automatically toggles `.compact` when visualViewport.height < 320px.
+ * Automatically toggles `.compact` when visualViewport.height < 300px.
  */
 export function initViewportLock(appRoot: HTMLElement): void {
   const apply = (): void => {
@@ -12,7 +12,7 @@ export function initViewportLock(appRoot: HTMLElement): void {
     document.documentElement.style.setProperty('--vv-height', `${Math.round(height)}px`);
     document.documentElement.style.setProperty('--vv-top', `${Math.round(top)}px`);
 
-    if (height < 320) {
+    if (height < 300) {
       appRoot.classList.add('compact');
     } else {
       appRoot.classList.remove('compact');

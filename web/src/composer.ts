@@ -1,4 +1,4 @@
-import { RelayApiClient, SendMessageResult } from './api';
+import { RelayApiClient } from './api';
 import { deriveKeys } from './crypto';
 import {
   hasActiveTextSelection,
@@ -6,8 +6,13 @@ import {
   isWithinTapThreshold,
   safeFocusTextarea,
 } from './focus';
-
-type SuffixMode = 'none' | 'space' | 'enter';
+import {
+  type BadgeTone,
+  type SuffixMode,
+  formatStatusError,
+  runSendFlow,
+  transformDraftText,
+} from './send';
 
 interface Preferences {
   stripPunctuation: boolean;
@@ -29,12 +34,18 @@ export class ComposerController {
   private readonly textarea: HTMLTextAreaElement;
   private readonly pcDot: HTMLElement;
   private readonly pcStatusText: HTMLElement;
+  private readonly btnModeChip: HTMLButtonElement;
   private readonly deliveryBadge: HTMLElement;
-  private readonly btnWakeLock: HTMLButtonElement;
-  private readonly btnStripPunct: HTMLButtonElement;
-  private readonly btnEnterSend: HTMLButtonElement;
+  private readonly btnClearDraft: HTMLButtonElement;
+  private readonly btnQuickAutoEnter: HTMLButtonElement;
+  private readonly quickAutoEnterState: HTMLElement;
+  private readonly btnSend: HTMLButtonElement;
+  private readonly btnSettingWakeLock: HTMLButtonElement;
+  private readonly btnSettingStripPunct: HTMLButtonElement;
+  private readonly btnSettingEnterSend: HTMLButtonElement;
   private readonly suffixButtons: NodeListOf<HTMLButtonElement>;
   private readonly modalBackdrop: HTMLElement;
+  private readonly modalSettings: HTMLElement;
   private readonly modalPair: HTMLElement;
   private readonly modalHistory: HTMLElement;
   private readonly pairInput: HTMLInputElement;
@@ -59,12 +70,18 @@ export class ComposerController {
     this.textarea = document.getElementById('input-box') as HTMLTextAreaElement;
     this.pcDot = document.getElementById('pc-dot')!;
     this.pcStatusText = document.getElementById('pc-status-text')!;
+    this.btnModeChip = document.getElementById('btn-mode-chip') as HTMLButtonElement;
     this.deliveryBadge = document.getElementById('delivery-badge')!;
-    this.btnWakeLock = document.getElementById('btn-wakelock') as HTMLButtonElement;
-    this.btnStripPunct = document.getElementById('toggle-strip-punct') as HTMLButtonElement;
-    this.btnEnterSend = document.getElementById('toggle-enter-send') as HTMLButtonElement;
-    this.suffixButtons = document.querySelectorAll<HTMLButtonElement>('.pill-opt[data-suffix]');
+    this.btnClearDraft = document.getElementById('btn-clear-draft') as HTMLButtonElement;
+    this.btnQuickAutoEnter = document.getElementById('btn-quick-autoenter') as HTMLButtonElement;
+    this.quickAutoEnterState = document.getElementById('quick-autoenter-state')!;
+    this.btnSend = document.getElementById('btn-send') as HTMLButtonElement;
+    this.btnSettingWakeLock = document.getElementById('setting-wakelock') as HTMLButtonElement;
+    this.btnSettingStripPunct = document.getElementById('setting-strip-punct') as HTMLButtonElement;
+    this.btnSettingEnterSend = document.getElementById('setting-enter-send') as HTMLButtonElement;
+    this.suffixButtons = document.querySelectorAll<HTMLButtonElement>('.segment-btn[data-suffix]');
     this.modalBackdrop = document.getElementById('modal-backdrop')!;
+    this.modalSettings = document.getElementById('modal-settings')!;
     this.modalPair = document.getElementById('modal-pair')!;
     this.modalHistory = document.getElementById('modal-history')!;
     this.pairInput = document.getElementById('pair-key-input') as HTMLInputElement;
@@ -78,6 +95,7 @@ export class ComposerController {
   public async init(): Promise<void> {
     this.bindEvents();
     this.renderPrefs();
+    this.syncDraftUi();
     await this.bootstrapPairing();
     this.startStatusPolling();
     if (this.prefs.wakeLockWanted) {
@@ -136,6 +154,12 @@ export class ComposerController {
     localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(this.history));
   }
 
+  private syncDraftUi(): void {
+    const hasContent = this.textarea.value.length > 0;
+    this.btnClearDraft.classList.toggle('hidden', !hasContent);
+    this.textarea.classList.toggle('has-content', hasContent);
+  }
+
   private async bootstrapPairing(): Promise<void> {
     // 1. Check URL Hash #k=<M>
     const hash = window.location.hash;
@@ -149,10 +173,10 @@ export class ComposerController {
           const derived = await deriveKeys(keyFromHash);
           localStorage.setItem(STORAGE_KEY_MASTER, keyFromHash.trim());
           this.api.setKeys(derived);
-          this.showBadge('配对成功', false);
+          this.showBadge('配对成功', 'success');
           return;
         } catch (err) {
-          this.showBadge(err instanceof Error ? err.message : '配对密钥无效', true);
+          this.showBadge(err instanceof Error ? err.message : '配对密钥无效', 'error');
         }
       }
     }
@@ -248,12 +272,17 @@ export class ComposerController {
 
     this.textarea.addEventListener('compositionend', () => {
       this.isComposing = false;
+      this.syncDraftUi();
       if (this.pendingSendAfterCompose) {
         this.clearComposeFallback();
         this.pendingSendAfterCompose = false;
         // Let the committed text settle in textarea.value before reading
         setTimeout(() => void this.executeSend(), 0);
       }
+    });
+
+    this.textarea.addEventListener('input', () => {
+      this.syncDraftUi();
     });
 
     // Enter-to-send handling
@@ -264,12 +293,19 @@ export class ComposerController {
       }
     });
 
-    // Primary Send button
-    this.bindKeepKeyboardButton(document.getElementById('btn-send')!, () => {
+    // Primary Send button (keep keyboard open)
+    this.bindKeepKeyboardButton(this.btnSend, () => {
       this.triggerSend();
     });
 
-    // Remote PC keys (strictly isolated from local draft)
+    // Quick Auto-Enter toggle capsule (keep keyboard open)
+    this.bindKeepKeyboardButton(this.btnQuickAutoEnter, () => {
+      this.prefs.suffix = this.prefs.suffix === 'enter' ? 'none' : 'enter';
+      this.savePrefs();
+      this.renderPrefs();
+    });
+
+    // Remote PC keys (strictly isolated from local draft, keep keyboard open)
     this.bindKeepKeyboardButton(document.getElementById('btn-remote-enter')!, () => {
       void this.sendRemoteKey('enter', '回车');
     });
@@ -285,26 +321,17 @@ export class ComposerController {
       void this.sendRemoteKey('undo', '撤回');
     });
 
-    // Local draft clear
-    this.bindKeepKeyboardButton(document.getElementById('btn-clear-draft')!, () => {
+    // Floating Local draft clear button (keep keyboard open)
+    this.bindKeepKeyboardButton(this.btnClearDraft, () => {
       this.textarea.value = '';
+      this.syncDraftUi();
       this.textarea.focus();
-      this.showBadge('草稿已清空', false);
+      this.showBadge('草稿已清空', 'success');
     });
 
-    // Option toggles (also keep keyboard up)
-    this.bindKeepKeyboardButton(this.btnStripPunct, () => {
-      this.prefs.stripPunctuation = !this.prefs.stripPunctuation;
-      this.savePrefs();
-      this.renderPrefs();
-    });
-    this.bindKeepKeyboardButton(this.btnEnterSend, () => {
-      this.prefs.enterToSend = !this.prefs.enterToSend;
-      this.savePrefs();
-      this.renderPrefs();
-    });
+    // Settings modal controls (normal click inside modal)
     this.suffixButtons.forEach((btn) => {
-      this.bindKeepKeyboardButton(btn, () => {
+      btn.addEventListener('click', () => {
         const mode = btn.dataset.suffix as SuffixMode;
         this.prefs.suffix = mode;
         this.savePrefs();
@@ -312,8 +339,19 @@ export class ComposerController {
       });
     });
 
-    // Wake Lock toggle
-    this.bindKeepKeyboardButton(this.btnWakeLock, () => {
+    this.btnSettingStripPunct.addEventListener('click', () => {
+      this.prefs.stripPunctuation = !this.prefs.stripPunctuation;
+      this.savePrefs();
+      this.renderPrefs();
+    });
+
+    this.btnSettingEnterSend.addEventListener('click', () => {
+      this.prefs.enterToSend = !this.prefs.enterToSend;
+      this.savePrefs();
+      this.renderPrefs();
+    });
+
+    this.btnSettingWakeLock.addEventListener('click', () => {
       this.prefs.wakeLockWanted = !this.prefs.wakeLockWanted;
       this.savePrefs();
       if (this.prefs.wakeLockWanted) {
@@ -344,10 +382,15 @@ export class ComposerController {
 
     this.bindBlankAreaTapToFocus();
 
-    // History & Pairing modals (normal click since they open overlays)
+    // Topbar & modal navigation
+    this.btnModeChip.addEventListener('click', () => this.openSettingsModal());
+    document.getElementById('btn-settings')!.addEventListener('click', () => this.openSettingsModal());
+    document.getElementById('btn-settings-close')!.addEventListener('click', () => this.closeModals());
+    document.getElementById('btn-open-pair')!.addEventListener('click', () => this.openPairModal());
+
     document.getElementById('btn-history')!.addEventListener('click', () => this.openHistoryModal());
     document.getElementById('btn-history-close')!.addEventListener('click', () => this.closeModals());
-    document.getElementById('btn-pair')!.addEventListener('click', () => this.openPairModal());
+
     document.getElementById('btn-pair-cancel')!.addEventListener('click', () => this.closeModals());
     document.getElementById('btn-pair-save')!.addEventListener('click', () => void this.handleSavePairKey());
     document.getElementById('btn-pair-clear')!.addEventListener('click', () => {
@@ -357,6 +400,7 @@ export class ComposerController {
       this.pairError.textContent = '已清除本地主密钥';
       this.updatePcStatus('offline', '未配对');
     });
+
     this.modalBackdrop.addEventListener('click', (ev) => {
       if (ev.target === this.modalBackdrop) {
         this.closeModals();
@@ -365,10 +409,27 @@ export class ComposerController {
   }
 
   private renderPrefs(): void {
-    this.btnStripPunct.classList.toggle('active', this.prefs.stripPunctuation);
-    this.btnEnterSend.classList.toggle('active', this.prefs.enterToSend);
-    this.btnWakeLock.classList.toggle('active', this.prefs.wakeLockWanted);
-    this.btnWakeLock.textContent = this.prefs.wakeLockWanted ? '常亮:开' : '常亮:关';
+    const autoEnterOn = this.prefs.suffix === 'enter';
+
+    // Topbar mode chip
+    this.btnModeChip.classList.toggle('hidden', !autoEnterOn);
+
+    // Bottom quick auto-enter toggle & dynamic primary send button
+    this.btnQuickAutoEnter.classList.toggle('active', autoEnterOn);
+    this.btnQuickAutoEnter.setAttribute('aria-pressed', String(autoEnterOn));
+    this.quickAutoEnterState.textContent = autoEnterOn ? '开 ↵' : '关';
+    this.btnSend.textContent = autoEnterOn ? '投字并回车 ↵' : '投字上屏';
+
+    // Settings modal switches & segmented control
+    this.btnSettingStripPunct.classList.toggle('active', this.prefs.stripPunctuation);
+    this.btnSettingStripPunct.setAttribute('aria-checked', String(this.prefs.stripPunctuation));
+
+    this.btnSettingEnterSend.classList.toggle('active', this.prefs.enterToSend);
+    this.btnSettingEnterSend.setAttribute('aria-checked', String(this.prefs.enterToSend));
+
+    this.btnSettingWakeLock.classList.toggle('active', this.prefs.wakeLockWanted);
+    this.btnSettingWakeLock.setAttribute('aria-checked', String(this.prefs.wakeLockWanted));
+
     this.suffixButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.suffix === this.prefs.suffix);
     });
@@ -398,16 +459,7 @@ export class ComposerController {
   }
 
   private transformText(raw: string): string {
-    let text = raw;
-    if (this.prefs.stripPunctuation) {
-      text = text.replace(/[。？！?!.]+$/g, '');
-    }
-    if (this.prefs.suffix === 'space') {
-      text += ' ';
-    } else if (this.prefs.suffix === 'enter') {
-      text += '\n';
-    }
-    return text;
+    return transformDraftText(raw, this.prefs);
   }
 
   private async executeSend(overrideText?: string): Promise<void> {
@@ -435,21 +487,39 @@ export class ComposerController {
       return;
     }
 
+    const shouldAutoEnter = fromDraft && this.prefs.suffix === 'enter';
+
     this.isSending = true;
-    this.showBadge('发送中…', false);
+    this.showBadge('发送中…', 'success');
     let delivered = false;
 
     try {
-      const res = await this.api.sendEncrypted({
-        type: 'text',
-        text: finalText,
-        sent_at: Date.now(),
-      });
-      delivered = res.status === 'injected';
-      this.handleDeliveryResult(res, rawSnapshot, finalText, fromDraft);
+      const outcome = await runSendFlow(
+        {
+          rawSnapshot,
+          finalText,
+          fromDraft,
+          autoEnter: shouldAutoEnter,
+        },
+        {
+          sendEncrypted: (payload) => this.api.sendEncrypted(payload),
+          onTextInjected: (snapshot, sentText, isFromDraft) => {
+            // Head snapshot stripping: ONLY remove the exact sent prefix, preserving new dictation!
+            if (isFromDraft && this.textarea.value.startsWith(snapshot)) {
+              this.textarea.value = this.textarea.value.slice(snapshot.length);
+              this.syncDraftUi();
+            }
+            this.pushHistory(sentText);
+          },
+          onPulse: (ok) => this.triggerPulse(ok),
+          onBadge: (text, tone) => this.showBadge(text, tone),
+          onPcStateHint: (state, label) => this.updatePcStatus(state, label),
+        }
+      );
+      delivered = outcome.delivered;
     } catch (err) {
       this.triggerPulse(false);
-      this.showBadge(err instanceof Error ? err.message : '网络异常', true);
+      this.showBadge(err instanceof Error ? err.message : '网络异常', 'error');
     } finally {
       this.isSending = false;
       const shouldFlushPending = this.pendingSendAfterCurrent;
@@ -478,65 +548,15 @@ export class ComposerController {
       });
       if (res.status === 'injected') {
         this.triggerPulse(true);
-        const ms = res.latency_ms !== undefined ? ` ${res.latency_ms}ms` : '';
-        this.showBadge(`已${label}${ms}`, false);
+        const ms = res.latency_ms !== undefined ? ` · ${res.latency_ms}ms` : '';
+        this.showBadge(`已${label}${ms}`, 'success');
       } else {
         this.triggerPulse(false);
-        this.showBadge(this.formatStatusError(res), true);
+        this.showBadge(formatStatusError(res), 'error');
       }
     } catch (err) {
       this.triggerPulse(false);
-      this.showBadge(err instanceof Error ? err.message : '发送失败', true);
-    }
-  }
-
-  private handleDeliveryResult(
-    res: SendMessageResult,
-    rawSnapshot: string,
-    finalText: string,
-    fromDraft: boolean
-  ): void {
-    if (res.status === 'injected') {
-      // Head snapshot stripping: ONLY remove the exact sent prefix, preserving new dictation!
-      if (fromDraft && this.textarea.value.startsWith(rawSnapshot)) {
-        this.textarea.value = this.textarea.value.slice(rawSnapshot.length);
-      }
-      this.pushHistory(finalText);
-      this.triggerPulse(true);
-      const charCount = Array.from(finalText).length;
-      const ms = res.latency_ms !== undefined ? ` · ${res.latency_ms}ms` : '';
-      this.showBadge(`已上屏 ${charCount}字${ms}`, false);
-      return;
-    }
-
-    this.triggerPulse(false);
-    this.showBadge(this.formatStatusError(res), true);
-    if (res.status === 'pc_offline') {
-      this.updatePcStatus('offline', 'PC 离线');
-    } else if (res.status === 'pc_locked' || res.status === 'blocked_locked') {
-      this.updatePcStatus('locked', 'PC 已锁屏');
-    }
-  }
-
-  private formatStatusError(res: SendMessageResult): string {
-    switch (res.status) {
-      case 'pc_offline':
-        return 'PC 不在线';
-      case 'pc_locked':
-      case 'blocked_locked':
-        return 'PC 已锁屏';
-      case 'blocked_foreground':
-        return '前台非输入区已拦截';
-      case 'blocked_uipi':
-        return '管理员窗口受限(UIPI)';
-      case 'paused':
-        return '桌面端已暂停';
-      case 'queue_full':
-        return '队列已满';
-      case 'queued_timeout':
-        return '等待桌面回执超时';
-      default:
-        return res.detail || res.error || `状态: ${res.status}`;
+      this.showBadge(err instanceof Error ? err.message : '发送失败', 'error');
     }
   }
 
@@ -564,9 +584,10 @@ export class ComposerController {
     }
   }
 
-  private showBadge(text: string, isError: boolean): void {
+  private showBadge(text: string, tone: BadgeTone): void {
     this.deliveryBadge.textContent = text;
-    this.deliveryBadge.classList.toggle('error', isError);
+    this.deliveryBadge.classList.toggle('warn', tone === 'warn');
+    this.deliveryBadge.classList.toggle('error', tone === 'error');
   }
 
   private updatePcStatus(state: 'online' | 'locked' | 'offline', label: string): void {
@@ -594,14 +615,14 @@ export class ComposerController {
     try {
       const st = await this.api.getStatus();
       if (st.pc_state === 'online') {
-        this.updatePcStatus('online', 'PC 在线');
+        this.updatePcStatus('online', '在线');
       } else if (st.pc_state === 'locked') {
-        this.updatePcStatus('locked', 'PC 已锁屏');
+        this.updatePcStatus('locked', '锁屏');
       } else {
-        this.updatePcStatus('offline', 'PC 离线');
+        this.updatePcStatus('offline', '离线');
       }
     } catch {
-      this.updatePcStatus('offline', '连接异常');
+      this.updatePcStatus('offline', '异常');
     }
   }
 
@@ -630,11 +651,19 @@ export class ComposerController {
     }
   }
 
+  private openSettingsModal(): void {
+    this.modalBackdrop.classList.remove('hidden');
+    this.modalSettings.classList.remove('hidden');
+    this.modalPair.classList.add('hidden');
+    this.modalHistory.classList.add('hidden');
+  }
+
   private openPairModal(): void {
     this.pairError.textContent = '';
     this.pairInput.value = localStorage.getItem(STORAGE_KEY_MASTER) ?? '';
     this.modalBackdrop.classList.remove('hidden');
     this.modalPair.classList.remove('hidden');
+    this.modalSettings.classList.add('hidden');
     this.modalHistory.classList.add('hidden');
   }
 
@@ -656,7 +685,7 @@ export class ComposerController {
 
         const resendBtn = document.createElement('button');
         resendBtn.type = 'button';
-        resendBtn.className = 'tool-btn';
+        resendBtn.className = 'history-resend-btn';
         resendBtn.textContent = '重发';
         resendBtn.addEventListener('click', () => {
           this.closeModals();
@@ -671,11 +700,13 @@ export class ComposerController {
 
     this.modalBackdrop.classList.remove('hidden');
     this.modalHistory.classList.remove('hidden');
+    this.modalSettings.classList.add('hidden');
     this.modalPair.classList.add('hidden');
   }
 
   private closeModals(): void {
     this.modalBackdrop.classList.add('hidden');
+    this.modalSettings.classList.add('hidden');
     this.modalPair.classList.add('hidden');
     this.modalHistory.classList.add('hidden');
   }
@@ -691,7 +722,7 @@ export class ComposerController {
       localStorage.setItem(STORAGE_KEY_MASTER, val);
       this.api.setKeys(derived);
       this.closeModals();
-      this.showBadge('配对成功', false);
+      this.showBadge('配对成功', 'success');
       void this.refreshStatus();
       this.tryAutoFocus();
     } catch (err) {

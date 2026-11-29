@@ -6,6 +6,7 @@ export const INTERACTIVE_TARGET_SELECTOR = [
   'select',
   'label',
   '[role="button"]',
+  '[role="switch"]',
   '[contenteditable="true"]',
   '.modal-backdrop',
   '.modal-card',
