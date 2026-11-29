@@ -1,6 +1,8 @@
 import { RelayApiClient, type TransportMode } from './api';
-import { base64UrlToBytes, bytesToBase64Url, deriveKeys } from './crypto';
+import { bytesToBase64Url, deriveKeys } from './crypto';
 import { type IotdaConfig, normalizeEndpoint } from './mqtt';
+import { buildPairingUrl, decodePairingHash } from './pairing';
+import { renderQrToCanvas } from './qr';
 import {
   hasActiveTextSelection,
   isInteractiveTarget,
@@ -51,6 +53,13 @@ export class ComposerController {
   private readonly modalSettings: HTMLElement;
   private readonly modalPair: HTMLElement;
   private readonly modalHistory: HTMLElement;
+  private readonly modalQr: HTMLElement;
+  private readonly qrContainer: HTMLElement;
+  private readonly qrCanvas: HTMLCanvasElement;
+  private readonly qrHint: HTMLElement;
+  private readonly qrUnpaired: HTMLElement;
+  private readonly qrFeedback: HTMLElement;
+  private readonly btnQrCopy: HTMLButtonElement;
   private readonly pairInput: HTMLInputElement;
   private readonly pairError: HTMLElement;
   private readonly pairModeDesc: HTMLElement;
@@ -62,6 +71,7 @@ export class ComposerController {
   private readonly historyList: HTMLElement;
 
   private selectedTransport: TransportMode = 'iotda';
+  private currentQrUrl: string | null = null;
   private prefs: Preferences;
   private history: string[] = [];
   private isComposing = false;
@@ -94,6 +104,13 @@ export class ComposerController {
     this.modalSettings = document.getElementById('modal-settings')!;
     this.modalPair = document.getElementById('modal-pair')!;
     this.modalHistory = document.getElementById('modal-history')!;
+    this.modalQr = document.getElementById('modal-qr')!;
+    this.qrContainer = document.getElementById('qr-container')!;
+    this.qrCanvas = document.getElementById('qr-canvas') as HTMLCanvasElement;
+    this.qrHint = document.getElementById('qr-hint')!;
+    this.qrUnpaired = document.getElementById('qr-unpaired')!;
+    this.qrFeedback = document.getElementById('qr-feedback')!;
+    this.btnQrCopy = document.getElementById('btn-qr-copy') as HTMLButtonElement;
     this.pairInput = document.getElementById('pair-key-input') as HTMLInputElement;
     this.pairError = document.getElementById('pair-error')!;
     this.pairModeDesc = document.getElementById('pair-mode-desc')!;
@@ -213,57 +230,32 @@ export class ComposerController {
     // 1. Check URL Hash (#cfg=<base64url(json)> for IoTDA or #k=<M> for Relay)
     const hash = window.location.hash;
     if (hash && (hash.includes('cfg=') || hash.includes('k='))) {
-      const params = new URLSearchParams(hash.replace(/^#/, ''));
-      const cfgB64 = params.get('cfg');
-      const keyFromHash = params.get('k');
       // Immediately scrub hash from browser address bar & history
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
 
-      if (cfgB64) {
-        try {
-          const decoded = new TextDecoder().decode(base64UrlToBytes(cfgB64));
-          const parsed = JSON.parse(decoded) as {
-            k?: string;
-            endpoint?: string;
-            deviceId?: string;
-            deviceSecret?: string;
-            upTopic?: string;
-            downTopic?: string;
-          };
-          if (parsed.k && parsed.endpoint && parsed.deviceId && parsed.deviceSecret) {
-            const derived = await deriveKeys(parsed.k);
-            const iotdaCfg: IotdaConfig = {
-              endpoint: normalizeEndpoint(parsed.endpoint),
-              deviceId: parsed.deviceId.trim(),
-              deviceSecret: parsed.deviceSecret.trim(),
-              upTopic: parsed.upTopic?.trim() || undefined,
-              downTopic: parsed.downTopic?.trim() || undefined,
-            };
-            localStorage.setItem(STORAGE_KEY_MASTER, parsed.k.trim());
-            localStorage.setItem(STORAGE_KEY_TRANSPORT, 'iotda');
-            localStorage.setItem(STORAGE_KEY_IOTDA, JSON.stringify(iotdaCfg));
-            this.api.setKeys(derived);
-            this.api.configureIotdaMode(iotdaCfg);
-            this.showBadge('配对成功', 'success');
-            return;
-          }
-        } catch (err) {
-          this.showBadge(err instanceof Error ? err.message : '配对链接无效', 'error');
+      try {
+        const decoded = decodePairingHash(hash);
+        if (decoded?.mode === 'iotda') {
+          const derived = await deriveKeys(decoded.masterKey);
+          localStorage.setItem(STORAGE_KEY_MASTER, decoded.masterKey);
+          localStorage.setItem(STORAGE_KEY_TRANSPORT, 'iotda');
+          localStorage.setItem(STORAGE_KEY_IOTDA, JSON.stringify(decoded.iotda));
+          this.api.setKeys(derived);
+          this.api.configureIotdaMode(decoded.iotda);
+          this.showBadge('配对成功', 'success');
+          return;
         }
-      }
-
-      if (keyFromHash) {
-        try {
-          const derived = await deriveKeys(keyFromHash);
-          localStorage.setItem(STORAGE_KEY_MASTER, keyFromHash.trim());
+        if (decoded?.mode === 'relay') {
+          const derived = await deriveKeys(decoded.masterKey);
+          localStorage.setItem(STORAGE_KEY_MASTER, decoded.masterKey);
           localStorage.setItem(STORAGE_KEY_TRANSPORT, 'relay');
           this.api.setKeys(derived);
           this.api.configureRelayMode();
           this.showBadge('配对成功', 'success');
           return;
-        } catch (err) {
-          this.showBadge(err instanceof Error ? err.message : '配对密钥无效', 'error');
         }
+      } catch (err) {
+        this.showBadge(err instanceof Error ? err.message : '配对链接无效', 'error');
       }
     }
 
@@ -484,7 +476,12 @@ export class ComposerController {
     this.btnModeChip.addEventListener('click', () => this.openSettingsModal());
     document.getElementById('btn-settings')!.addEventListener('click', () => this.openSettingsModal());
     document.getElementById('btn-settings-close')!.addEventListener('click', () => this.closeModals());
+    document.getElementById('btn-open-qr')!.addEventListener('click', () => this.openQrModal());
     document.getElementById('btn-open-pair')!.addEventListener('click', () => this.openPairModal());
+
+    document.getElementById('btn-qr-close')!.addEventListener('click', () => this.closeModals());
+    document.getElementById('btn-qr-done')!.addEventListener('click', () => this.closeModals());
+    this.btnQrCopy.addEventListener('click', () => void this.handleCopyPairingUrl());
 
     document.getElementById('btn-history')!.addEventListener('click', () => this.openHistoryModal());
     document.getElementById('btn-history-close')!.addEventListener('click', () => this.closeModals());
@@ -773,6 +770,73 @@ export class ComposerController {
     this.modalSettings.classList.remove('hidden');
     this.modalPair.classList.add('hidden');
     this.modalHistory.classList.add('hidden');
+    this.modalQr.classList.add('hidden');
+  }
+
+  private openQrModal(): void {
+    this.currentQrUrl = null;
+    this.qrFeedback.textContent = '';
+    this.qrFeedback.classList.remove('error');
+
+    const savedKey = localStorage.getItem(STORAGE_KEY_MASTER)?.trim() ?? '';
+    const savedMode = localStorage.getItem(STORAGE_KEY_TRANSPORT) as TransportMode | null;
+    const savedIotda = this.loadStoredIotdaConfig();
+    const isIotda = savedMode === 'iotda' || (!savedMode && Boolean(savedIotda));
+    const isPaired = Boolean(savedKey) && (!isIotda || Boolean(savedIotda));
+
+    if (!isPaired) {
+      this.qrContainer.classList.add('hidden');
+      this.qrHint.classList.add('hidden');
+      this.btnQrCopy.classList.add('hidden');
+      this.qrUnpaired.classList.remove('hidden');
+    } else {
+      try {
+        const baseUrl = window.location.origin + window.location.pathname;
+        const url = buildPairingUrl(baseUrl, isIotda ? 'iotda' : 'relay', savedKey, savedIotda);
+        renderQrToCanvas(this.qrCanvas, url, { ecLevel: 'M', quietZone: 4, pixelSize: 4 });
+        this.currentQrUrl = url;
+        this.qrContainer.classList.remove('hidden');
+        this.qrHint.classList.remove('hidden');
+        this.btnQrCopy.classList.remove('hidden');
+        this.qrUnpaired.classList.add('hidden');
+      } catch (err) {
+        this.qrContainer.classList.add('hidden');
+        this.qrHint.classList.add('hidden');
+        this.btnQrCopy.classList.add('hidden');
+        this.qrUnpaired.classList.add('hidden');
+        this.qrFeedback.textContent = err instanceof Error ? err.message : '二维码生成失败';
+        this.qrFeedback.classList.add('error');
+      }
+    }
+
+    this.modalBackdrop.classList.remove('hidden');
+    this.modalQr.classList.remove('hidden');
+    this.modalSettings.classList.add('hidden');
+    this.modalPair.classList.add('hidden');
+    this.modalHistory.classList.add('hidden');
+  }
+
+  private async handleCopyPairingUrl(): Promise<void> {
+    if (!this.currentQrUrl) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(this.currentQrUrl);
+      } else {
+        const temp = document.createElement('textarea');
+        temp.value = this.currentQrUrl;
+        temp.style.position = 'fixed';
+        temp.style.opacity = '0';
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        document.body.removeChild(temp);
+      }
+      this.qrFeedback.classList.remove('error');
+      this.qrFeedback.textContent = '已复制配对链接，请妥善保管并在私密渠道发送';
+    } catch {
+      this.qrFeedback.classList.add('error');
+      this.qrFeedback.textContent = '复制失败，请直接用新手机扫码';
+    }
   }
 
   private setPairTransportUi(mode: TransportMode): void {
@@ -804,6 +868,7 @@ export class ComposerController {
     this.modalPair.classList.remove('hidden');
     this.modalSettings.classList.add('hidden');
     this.modalHistory.classList.add('hidden');
+    this.modalQr.classList.add('hidden');
   }
 
   private openHistoryModal(): void {
@@ -841,6 +906,7 @@ export class ComposerController {
     this.modalHistory.classList.remove('hidden');
     this.modalSettings.classList.add('hidden');
     this.modalPair.classList.add('hidden');
+    this.modalQr.classList.add('hidden');
   }
 
   private closeModals(): void {
@@ -848,6 +914,7 @@ export class ComposerController {
     this.modalSettings.classList.add('hidden');
     this.modalPair.classList.add('hidden');
     this.modalHistory.classList.add('hidden');
+    this.modalQr.classList.add('hidden');
   }
 
   private async handleSavePairKey(): Promise<void> {

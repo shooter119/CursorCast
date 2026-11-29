@@ -4,7 +4,10 @@
   "iotda": {
     "endpoint": "REPLACE_WITH_IOTDA_ENDPOINT.st1.iotda-device.cn-north-4.myhuaweicloud.com",
     "device_id": "REPLACE_WITH_DESKTOP_DEVICE_ID",
-    "device_secret": "REPLACE_WITH_DESKTOP_DEVICE_SECRET"
+    "device_secret": "REPLACE_WITH_DESKTOP_DEVICE_SECRET",
+    "web_url": "https://cast.your-domain.com",
+    "mobile_device_id": "REPLACE_WITH_MOBILE_DEVICE_ID",
+    "mobile_device_secret": "REPLACE_WITH_MOBILE_DEVICE_SECRET"
   },
   "clipboard_fallback_length": 120,
   "protect_non_text_clip": true

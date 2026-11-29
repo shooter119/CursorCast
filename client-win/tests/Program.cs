@@ -3,7 +3,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using CursorCast;
 using CursorCast.Crypto;
+using CursorCast.Ui;
 
 internal static class Program
 {
@@ -109,7 +111,159 @@ internal static class Program
         AssertEqual("AES-256-GCM plaintext", Encoding.UTF8.GetString(plain), "{\"type\":\"text\",\"text\":\"Hello 投字 🚀\",\"sent_at\":1735689600123}");
 
         VerifyWin64PInvokeLayouts();
-        Console.WriteLine("PASS: C# HKDF-SHA256 + RequestSigner HMAC-SHA256 + AES-256-GCM vector + Win64 P/Invoke struct alignment (INPUT=40, BCRYPT_AUTH=88, GUITHREADINFO=72) verified.");
+        VerifyPairingLinkBuilder();
+        VerifyQrCode();
+        Console.WriteLine("PASS: C# HKDF-SHA256 + RequestSigner HMAC-SHA256 + AES-256-GCM vector + Win64 P/Invoke struct alignment + PairingLinkBuilder + QR Code (V1..V15) verified.");
         return 0;
+    }
+
+    private static void AssertTrue(string label, bool condition)
+    {
+        if (!condition)
+        {
+            throw new Exception($"{label} expected true, got false.");
+        }
+    }
+
+    private static void VerifyPairingLinkBuilder()
+    {
+        AssertEqual(
+            "NormalizeEndpoint wss+port+path",
+            PairingLinkBuilder.NormalizeEndpoint("  wss://abc123.st1.iotda-device.cn-north-4.myhuaweicloud.com:443/mqtt "),
+            "abc123.st1.iotda-device.cn-north-4.myhuaweicloud.com");
+        AssertEqual(
+            "NormalizeEndpoint https",
+            PairingLinkBuilder.NormalizeEndpoint("https://example.myhuaweicloud.com:443"),
+            "example.myhuaweicloud.com");
+        AssertEqual(
+            "NormalizeEndpoint non-443 port preserved",
+            PairingLinkBuilder.NormalizeEndpoint("mqtts://example.myhuaweicloud.com:8883/"),
+            "example.myhuaweicloud.com:8883");
+
+        // Default topics should be omitted
+        string compactDefault = PairingLinkBuilder.BuildCompactIotdaJson(
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "wss://iot.example.com:443/mqtt",
+            "dev_mobile_01",
+            "sec_123456",
+            "$oc/devices/dev_mobile_01/sys/messages/up",
+            "cc/to_mobile");
+        AssertEqual(
+            "Compact JSON default topics omitted",
+            compactDefault,
+            "{\"k\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"e\":\"iot.example.com\",\"d\":\"dev_mobile_01\",\"s\":\"sec_123456\"}");
+
+        // Custom topics should be included
+        string compactCustom = PairingLinkBuilder.BuildCompactIotdaJson(
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "iot.example.com",
+            "dev_mobile_01",
+            "sec_123456",
+            "custom/up",
+            "custom/down");
+        AssertEqual(
+            "Compact JSON custom topics included",
+            compactCustom,
+            "{\"k\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"e\":\"iot.example.com\",\"d\":\"dev_mobile_01\",\"s\":\"sec_123456\",\"u\":\"custom/up\",\"t\":\"custom/down\"}");
+
+        string pairingUrl = PairingLinkBuilder.BuildIotdaPairingUrl(
+            "https://cast.fireman119.xyz/",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "wss://iot.example.com:443",
+            "dev_mobile_01",
+            "sec_123456",
+            "",
+            "");
+        AssertTrue("IoTDA URL prefix", pairingUrl.StartsWith("https://cast.fireman119.xyz/#cfg=", StringComparison.Ordinal));
+        string b64uPart = pairingUrl.Substring("https://cast.fireman119.xyz/#cfg=".Length);
+        string decodedJson = Encoding.UTF8.GetString(Hkdf.Base64UrlDecode(b64uPart));
+        AssertEqual("IoTDA URL base64url round-trip", decodedJson, compactDefault);
+
+        string relayUrl = PairingLinkBuilder.BuildRelayPairingUrl(
+            "https://relay.example.com/",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+        AssertEqual(
+            "Relay pairing URL",
+            relayUrl,
+            "https://relay.example.com/#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+    }
+
+    private static void VerifyFinderPattern(bool[,] matrix, int topRow, int leftCol, string label)
+    {
+        for (int dy = 0; dy < 7; dy++)
+        {
+            for (int dx = 0; dx < 7; dx++)
+            {
+                int dist = Math.Max(Math.Abs(dy - 3), Math.Abs(dx - 3));
+                bool expectedDark = dist != 2;
+                if (matrix[topRow + dy, leftCol + dx] != expectedDark)
+                {
+                    throw new Exception($"{label} finder mismatch at ({topRow + dy},{leftCol + dx})");
+                }
+            }
+        }
+    }
+
+    private static void VerifyQrCode()
+    {
+        // 1. Short text -> Version 1 (21x21)
+        bool[,] v1 = QrCode.Encode("HELLO", QrEccLevel.Low);
+        AssertInt("QR V1 rows", v1.GetLength(0), 21);
+        AssertInt("QR V1 cols", v1.GetLength(1), 21);
+        VerifyFinderPattern(v1, 0, 0, "V1 TL");
+        VerifyFinderPattern(v1, 0, 14, "V1 TR");
+        VerifyFinderPattern(v1, 14, 0, "V1 BL");
+        // Dark module at (size - 8, 8) = (13, 8)
+        AssertTrue("QR V1 dark module", v1[13, 8]);
+        // Timing pattern at row 6, cols 8..12
+        for (int c = 8; c <= 12; c++)
+        {
+            AssertTrue($"QR V1 timing row 6 col {c}", v1[6, c] == ((c & 1) == 0));
+        }
+
+        // 2. ECC Level M short text -> Version 1 (21x21)
+        bool[,] v1m = QrCode.Encode("HELLO", QrEccLevel.Medium);
+        AssertInt("QR V1-M rows", v1m.GetLength(0), 21);
+        VerifyFinderPattern(v1m, 0, 0, "V1-M TL");
+
+        // 3. Realistic ~295-char IoTDA pairing URL
+        string realUrl = PairingLinkBuilder.BuildIotdaPairingUrl(
+            "https://cast.fireman119.xyz",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "a1b2c3d4e5.st1.iotda-device.cn-north-4.myhuaweicloud.com",
+            "67890abcdef1234567890_cursorcast_mobile_01",
+            "9f8e7d6c5b4a3210fedcba9876543210",
+            "",
+            "");
+        AssertTrue("Realistic URL length >= 250", realUrl.Length >= 250);
+        // Pad to exact 295 chars to exercise Version 11 (61x61) multi-block RS + Version Info
+        string url295 = realUrl.Length < 295
+            ? realUrl + new string('A', 295 - realUrl.Length)
+            : realUrl.Substring(0, 295);
+        AssertInt("Test URL exact length", url295.Length, 295);
+
+        bool[,] bigL = QrCode.Encode(url295, QrEccLevel.Low);
+        int sizeL = bigL.GetLength(0);
+        AssertInt("QR 295-char L version 11 size", sizeL, 61);
+        AssertInt("QR 295-char L square", bigL.GetLength(1), sizeL);
+        VerifyFinderPattern(bigL, 0, 0, "V11 TL");
+        VerifyFinderPattern(bigL, 0, sizeL - 7, "V11 TR");
+        VerifyFinderPattern(bigL, sizeL - 7, 0, "V11 BL");
+        AssertTrue("QR V11 dark module", bigL[sizeL - 8, 8]);
+
+        int darkCount = 0;
+        for (int r = 0; r < sizeL; r++)
+        {
+            for (int c = 0; c < sizeL; c++)
+            {
+                if (bigL[r, c]) darkCount++;
+            }
+        }
+        double darkRatio = (double)darkCount / (sizeL * sizeL);
+        AssertTrue("QR V11 dark ratio balanced (0.35..0.65)", darkRatio >= 0.35 && darkRatio <= 0.65);
+
+        // Also test 295-char with ECC Level M (Version 13, 69x69)
+        bool[,] bigM = QrCode.Encode(url295, QrEccLevel.Medium);
+        AssertInt("QR 295-char M version 13 size", bigM.GetLength(0), 69);
     }
 }

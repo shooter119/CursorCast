@@ -571,6 +571,60 @@ body {
   cursor: pointer;
 }
 
+.setting-action-primary {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.qr-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 12px;
+  margin: 0 auto;
+  width: min(100%, 280px);
+}
+
+.qr-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 256px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.qr-hint {
+  text-align: center;
+}
+
+.qr-unpaired {
+  margin: 8px 0;
+  padding: 16px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.qr-feedback {
+  margin: 0;
+  min-height: 16px;
+  font-size: 12px;
+  color: var(--accent);
+  text-align: center;
+}
+
+.qr-feedback.error {
+  color: var(--danger);
+}
+
 .modal-desc {
   margin: 0;
   font-size: 13px;

@@ -145,9 +145,34 @@
           </button>
         </div>
 
+        <button id="btn-open-qr" type="button" class="setting-action-btn setting-action-primary">
+          迁移到新手机（扫码配对）
+        </button>
+
         <button id="btn-open-pair" type="button" class="setting-action-btn">
           重新配对 / 修改主密钥
         </button>
+      </div>
+
+      <div id="modal-qr" class="modal-card hidden" role="dialog" aria-label="迁移到新手机">
+        <div class="modal-header-row">
+          <h2>迁移到新手机</h2>
+          <button id="btn-qr-close" type="button" class="modal-close-btn">关闭</button>
+        </div>
+        <div id="qr-container" class="qr-box">
+          <canvas id="qr-canvas" class="qr-canvas" aria-label="配对二维码"></canvas>
+        </div>
+        <p id="qr-hint" class="modal-desc qr-hint">
+          用新手机相机扫描，自动导入配置并立即清除地址栏
+        </p>
+        <p id="qr-unpaired" class="qr-unpaired hidden">
+          当前尚未完成配对，请先完成配对后再生成迁移二维码。
+        </p>
+        <p id="qr-feedback" class="qr-feedback" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button id="btn-qr-copy" type="button" class="modal-primary-btn">复制配对链接</button>
+          <button id="btn-qr-done" type="button" class="modal-secondary-btn">关闭</button>
+        </div>
       </div>
 
       <div id="modal-pair" class="modal-card hidden" role="dialog" aria-label="连接与配对">

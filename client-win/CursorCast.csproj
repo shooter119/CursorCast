@@ -35,7 +35,10 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="src\Program.cs" />
     <Compile Include="src\Config.cs" />
+    <Compile Include="src\PairingLinkBuilder.cs" />
     <Compile Include="src\TrayApp.cs" />
+    <Compile Include="src\Ui\QrCode.cs" />
+    <Compile Include="src\Ui\PairingQrForm.cs" />
     <Compile Include="src\Crypto\Hkdf.cs" />
     <Compile Include="src\Crypto\AesGcmCng.cs" />
     <Compile Include="src\Crypto\RequestSigner.cs" />

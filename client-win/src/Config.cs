@@ -13,6 +13,13 @@ namespace CursorCast
         public string up_topic { get; set; }
         public string down_topic { get; set; }
 
+        // Optional fields used to generate mobile pairing QR code (do not affect desktop connection)
+        public string web_url { get; set; }
+        public string mobile_device_id { get; set; }
+        public string mobile_device_secret { get; set; }
+        public string mobile_up_topic { get; set; }
+        public string mobile_down_topic { get; set; }
+
         public bool IsConfigured()
         {
             return !string.IsNullOrWhiteSpace(endpoint)
@@ -21,6 +28,16 @@ namespace CursorCast
                 && !device_id.Contains("REPLACE_WITH")
                 && !string.IsNullOrWhiteSpace(device_secret)
                 && !device_secret.Contains("REPLACE_WITH");
+        }
+
+        public bool CanGenerateMobilePairing()
+        {
+            return !string.IsNullOrWhiteSpace(endpoint)
+                && !endpoint.Contains("REPLACE_WITH")
+                && !string.IsNullOrWhiteSpace(mobile_device_id)
+                && !mobile_device_id.Contains("REPLACE_WITH")
+                && !string.IsNullOrWhiteSpace(mobile_device_secret)
+                && !mobile_device_secret.Contains("REPLACE_WITH");
         }
     }
 

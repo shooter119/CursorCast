@@ -9,5 +9,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="..\src\Crypto\Hkdf.cs" Link="Hkdf.cs" />
     <Compile Include="..\src\Crypto\RequestSigner.cs" Link="RequestSigner.cs" />
+    <Compile Include="..\src\PairingLinkBuilder.cs" Link="PairingLinkBuilder.cs" />
+    <Compile Include="..\src\Ui\QrCode.cs" Link="QrCode.cs" />
   </ItemGroup>
 </Project>

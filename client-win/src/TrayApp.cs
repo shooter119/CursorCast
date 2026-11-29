@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows.Forms;
 using CursorCast.Input;
 using CursorCast.Net;
+using CursorCast.Ui;
 
 namespace CursorCast
 {
@@ -18,6 +19,7 @@ namespace CursorCast
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
+        private readonly AppConfig _config;
         private readonly NotifyIcon _trayIcon;
         private readonly ToolStripMenuItem _statusItem;
         private readonly ToolStripMenuItem _pauseItem;
@@ -25,6 +27,7 @@ namespace CursorCast
         private readonly InputDispatcher _dispatcher;
         private readonly IMessageClient _messageClient;
         private readonly SynchronizationContext _uiSync;
+        private PairingQrForm _pairingForm;
         private ConnectionState _connState = ConnectionState.Reconnecting;
         private volatile bool _disposed;
 
@@ -35,10 +38,11 @@ namespace CursorCast
 
             bool createdTemplate;
             string configErr;
-            AppConfig config = ConfigLoader.LoadOrCreateTemplate(out createdTemplate, out configErr);
+            _config = ConfigLoader.LoadOrCreateTemplate(out createdTemplate, out configErr);
 
             _statusItem = new ToolStripMenuItem("状态：初始化中…") { Enabled = false };
             _pauseItem = new ToolStripMenuItem("暂停接收", null, OnTogglePause);
+            var pairingQrItem = new ToolStripMenuItem("显示手机配对二维码", null, OnShowPairingQr);
             var openDirItem = new ToolStripMenuItem("打开配置目录", null, OnOpenConfigDir);
             var exitItem = new ToolStripMenuItem("退出", null, OnExit);
 
@@ -46,6 +50,7 @@ namespace CursorCast
             menu.Items.Add(_statusItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_pauseItem);
+            menu.Items.Add(pairingQrItem);
             menu.Items.Add(openDirItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
@@ -58,10 +63,10 @@ namespace CursorCast
                 Text = "投字 (CursorCast) - 重连中"
             };
 
-            _dispatcher = new InputDispatcher(_lockMonitor, config, ShowBalloonSafe);
+            _dispatcher = new InputDispatcher(_lockMonitor, _config, ShowBalloonSafe);
             _lockMonitor.LockStateChanged += OnLockChanged;
 
-            if (createdTemplate || !config.IsConfigured() || !string.IsNullOrEmpty(configErr))
+            if (createdTemplate || !_config.IsConfigured() || !string.IsNullOrEmpty(configErr))
             {
                 _connState = ConnectionState.Unconfigured;
                 UpdateStatusUi();
@@ -74,9 +79,9 @@ namespace CursorCast
 
             try
             {
-                _messageClient = config.UseIotda()
-                    ? (IMessageClient)new IotdaMqttClient(config, _lockMonitor, _dispatcher, OnConnectionStateChanged)
-                    : new PollClient(config, _lockMonitor, _dispatcher, OnConnectionStateChanged);
+                _messageClient = _config.UseIotda()
+                    ? (IMessageClient)new IotdaMqttClient(_config, _lockMonitor, _dispatcher, OnConnectionStateChanged)
+                    : new PollClient(_config, _lockMonitor, _dispatcher, OnConnectionStateChanged);
                 _messageClient.Start();
             }
             catch (Exception ex)
@@ -114,6 +119,59 @@ namespace CursorCast
             _dispatcher.IsPaused = !_dispatcher.IsPaused;
             _pauseItem.Text = _dispatcher.IsPaused ? "恢复接收" : "暂停接收";
             UpdateStatusUi();
+        }
+
+        private void OnShowPairingQr(object sender, EventArgs e)
+        {
+            if (_disposed) return;
+
+            if (_pairingForm != null && !_pairingForm.IsDisposed)
+            {
+                if (_pairingForm.WindowState == FormWindowState.Minimized)
+                {
+                    _pairingForm.WindowState = FormWindowState.Normal;
+                }
+                _pairingForm.Activate();
+                _pairingForm.BringToFront();
+                return;
+            }
+
+            string url;
+            string displayHost;
+            string error;
+            if (!PairingLinkBuilder.TryBuildPairingUrl(_config, out url, out displayHost, out error))
+            {
+                MessageBox.Show(
+                    error,
+                    "无法生成手机配对二维码 - 投字 (CursorCast)",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                var form = new PairingQrForm(url, displayHost);
+                form.FormClosed += (s, args) =>
+                {
+                    if (_pairingForm == form)
+                    {
+                        _pairingForm = null;
+                    }
+                    form.Dispose();
+                };
+                _pairingForm = form;
+                form.Show();
+                form.Activate();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "生成二维码失败：" + ex.Message,
+                    "投字 (CursorCast)",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
         }
 
         private void OnOpenConfigDir(object sender, EventArgs e)
@@ -213,6 +271,12 @@ namespace CursorCast
             if (disposing && !_disposed)
             {
                 _disposed = true;
+                if (_pairingForm != null && !_pairingForm.IsDisposed)
+                {
+                    _pairingForm.Close();
+                    _pairingForm.Dispose();
+                    _pairingForm = null;
+                }
                 _lockMonitor.LockStateChanged -= OnLockChanged;
                 if (_messageClient != null) _messageClient.Dispose();
                 _lockMonitor.Dispose();
