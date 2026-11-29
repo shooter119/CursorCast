@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/crypto.test.ts"
+    "test": "node --test src/crypto.test.ts src/focus.test.ts"
   },
   "devDependencies": {
     "typescript": "^5.7.3",

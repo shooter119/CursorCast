@@ -1,5 +1,11 @@
 import { RelayApiClient, SendMessageResult } from './api';
 import { deriveKeys } from './crypto';
+import {
+  hasActiveTextSelection,
+  isInteractiveTarget,
+  isWithinTapThreshold,
+  safeFocusTextarea,
+} from './focus';
 
 type SuffixMode = 'none' | 'space' | 'enter';
 
@@ -77,6 +83,7 @@ export class ComposerController {
     if (this.prefs.wakeLockWanted) {
       void this.acquireWakeLock();
     }
+    this.tryAutoFocus();
   }
 
   private loadPrefs(): Preferences {
@@ -323,8 +330,19 @@ export class ComposerController {
         if (this.prefs.wakeLockWanted) {
           void this.acquireWakeLock();
         }
+        this.tryAutoFocus();
       }
     });
+
+    window.addEventListener('pageshow', () => {
+      this.tryAutoFocus();
+    });
+
+    window.addEventListener('focus', () => {
+      this.tryAutoFocus();
+    });
+
+    this.bindBlankAreaTapToFocus();
 
     // History & Pairing modals (normal click since they open overlays)
     document.getElementById('btn-history')!.addEventListener('click', () => this.openHistoryModal());
@@ -675,8 +693,147 @@ export class ComposerController {
       this.closeModals();
       this.showBadge('配对成功', false);
       void this.refreshStatus();
+      this.tryAutoFocus();
     } catch (err) {
       this.pairError.textContent = err instanceof Error ? err.message : '主密钥格式无效';
     }
+  }
+
+  private isModalOpen(): boolean {
+    return !this.modalBackdrop.classList.contains('hidden');
+  }
+
+  private isComposerVisible(): boolean {
+    if (document.visibilityState !== 'visible') {
+      return false;
+    }
+    if (this.appEl.hidden || this.textarea.hidden) {
+      return false;
+    }
+    const style = window.getComputedStyle(this.textarea);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  }
+
+  private tryAutoFocus(): void {
+    if (!this.api.hasKeys() || this.isModalOpen() || !this.isComposerVisible()) {
+      return;
+    }
+    safeFocusTextarea(this.textarea, {
+      moveCaretToEnd: false,
+      activeElement: document.activeElement,
+    });
+  }
+
+  private tryBlankTapFocus(target: EventTarget | null): void {
+    if (!this.api.hasKeys() || this.isModalOpen() || !this.isComposerVisible()) {
+      return;
+    }
+    if (isInteractiveTarget(target) || hasActiveTextSelection()) {
+      return;
+    }
+    // Synchronously focus inside the user gesture stack so iOS Safari opens the soft keyboard.
+    safeFocusTextarea(this.textarea, {
+      moveCaretToEnd: true,
+      activeElement: document.activeElement,
+    });
+  }
+
+  /**
+   * One-tap anywhere on blank space inside #app opens the soft keyboard when unfocused,
+   * without interfering with interactive controls, bindKeepKeyboardButton, text selection,
+   * or scroll/drag gestures (> 10px movement).
+   */
+  private bindBlankAreaTapToFocus(): void {
+    let activeBlankTouch: {
+      id: number;
+      startX: number;
+      startY: number;
+      moved: boolean;
+    } | null = null;
+    let lastBlankTouchAt = 0;
+
+    this.appEl.addEventListener(
+      'touchstart',
+      (ev: TouchEvent) => {
+        if (ev.touches.length !== 1 || ev.changedTouches.length === 0) {
+          activeBlankTouch = null;
+          return;
+        }
+        if (isInteractiveTarget(ev.target)) {
+          activeBlankTouch = null;
+          return;
+        }
+        const t = ev.changedTouches[0];
+        activeBlankTouch = {
+          id: t.identifier,
+          startX: t.clientX,
+          startY: t.clientY,
+          moved: false,
+        };
+      },
+      { passive: true }
+    );
+
+    this.appEl.addEventListener(
+      'touchmove',
+      (ev: TouchEvent) => {
+        if (!activeBlankTouch) return;
+        for (let i = 0; i < ev.changedTouches.length; i++) {
+          const t = ev.changedTouches[i];
+          if (t.identifier === activeBlankTouch.id) {
+            if (
+              !isWithinTapThreshold(
+                activeBlankTouch.startX,
+                activeBlankTouch.startY,
+                t.clientX,
+                t.clientY
+              )
+            ) {
+              activeBlankTouch.moved = true;
+            }
+            break;
+          }
+        }
+      },
+      { passive: true }
+    );
+
+    this.appEl.addEventListener(
+      'touchcancel',
+      () => {
+        activeBlankTouch = null;
+      },
+      { passive: true }
+    );
+
+    this.appEl.addEventListener(
+      'touchend',
+      (ev: TouchEvent) => {
+        if (!activeBlankTouch) return;
+        const tracked = activeBlankTouch;
+        for (let i = 0; i < ev.changedTouches.length; i++) {
+          const t = ev.changedTouches[i];
+          if (t.identifier === tracked.id) {
+            activeBlankTouch = null;
+            if (
+              !tracked.moved &&
+              isWithinTapThreshold(tracked.startX, tracked.startY, t.clientX, t.clientY)
+            ) {
+              lastBlankTouchAt = Date.now();
+              this.tryBlankTapFocus(ev.target);
+            }
+            break;
+          }
+        }
+      },
+      { passive: true }
+    );
+
+    this.appEl.addEventListener('click', (ev: MouseEvent) => {
+      if (Date.now() - lastBlankTouchAt < 500) {
+        return;
+      }
+      this.tryBlankTapFocus(ev.target);
+    });
   }
 }
