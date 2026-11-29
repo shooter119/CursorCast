@@ -23,7 +23,7 @@ namespace CursorCast
         private readonly ToolStripMenuItem _pauseItem;
         private readonly LockMonitor _lockMonitor;
         private readonly InputDispatcher _dispatcher;
-        private readonly PollClient _pollClient;
+        private readonly IMessageClient _messageClient;
         private readonly SynchronizationContext _uiSync;
         private ConnectionState _connState = ConnectionState.Reconnecting;
         private volatile bool _disposed;
@@ -66,7 +66,7 @@ namespace CursorCast
                 _connState = ConnectionState.Unconfigured;
                 UpdateStatusUi();
                 string tip = createdTemplate
-                    ? "已生成 cursorcast.json 配置模板，请填入 server_url 与 master_key 后重启程序。"
+                    ? "已生成 cursorcast.json 配置模板，请填入华为云 IoTDA 配置与 master_key 后重启程序。"
                     : ("配置未就绪，请检查同级目录 cursorcast.json。" + (configErr ?? ""));
                 ShowBalloonSafe("CursorCast（投字）", tip);
                 return;
@@ -74,8 +74,10 @@ namespace CursorCast
 
             try
             {
-                _pollClient = new PollClient(config, _lockMonitor, _dispatcher, OnConnectionStateChanged);
-                _pollClient.Start();
+                _messageClient = config.UseIotda()
+                    ? (IMessageClient)new IotdaMqttClient(config, _lockMonitor, _dispatcher, OnConnectionStateChanged)
+                    : new PollClient(config, _lockMonitor, _dispatcher, OnConnectionStateChanged);
+                _messageClient.Start();
             }
             catch (Exception ex)
             {
@@ -212,7 +214,7 @@ namespace CursorCast
             {
                 _disposed = true;
                 _lockMonitor.LockStateChanged -= OnLockChanged;
-                if (_pollClient != null) _pollClient.Dispose();
+                if (_messageClient != null) _messageClient.Dispose();
                 _lockMonitor.Dispose();
                 _trayIcon.Visible = false;
                 Icon iconToDispose = _trayIcon.Icon;

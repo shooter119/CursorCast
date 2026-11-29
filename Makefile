@@ -1,4 +1,4 @@
-.PHONY: all web server server-linux win test clean
+.PHONY: all web pages server server-linux win test clean
 
 BIN_DIR := bin
 
@@ -6,6 +6,10 @@ all: web server server-linux win
 
 web:
 	cd web && npm install && npm run build
+
+pages: web
+	rm -rf dist-pages
+	cp -R server/webdist dist-pages
 
 server: web
 	mkdir -p $(BIN_DIR)
@@ -26,4 +30,4 @@ test: web
 	dotnet run --project client-win/tests/CursorCast.CryptoTests.csproj
 
 clean:
-	rm -rf $(BIN_DIR) server/webdist client-win/bin client-win/obj client-win/tests/bin client-win/tests/obj
+	rm -rf $(BIN_DIR) dist-pages server/webdist client-win/bin client-win/obj client-win/tests/bin client-win/tests/obj

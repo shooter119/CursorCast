@@ -1,7 +1,11 @@
 {
-  "server_url": "https://input.meiyou.xyz/REPLACE_WITH_SECRET_PREFIX",
-  "master_key": "REPLACE_WITH_BASE64URL_MASTER_KEY_M",
-  "poll_timeout_sec": 20,
+  "transport": "iotda",
+  "master_key": "REPLACE_WITH_BASE64URL_MASTER_KEY",
+  "iotda": {
+    "endpoint": "REPLACE_WITH_IOTDA_ENDPOINT.st1.iotda-device.cn-north-4.myhuaweicloud.com",
+    "device_id": "REPLACE_WITH_DESKTOP_DEVICE_ID",
+    "device_secret": "REPLACE_WITH_DESKTOP_DEVICE_SECRET"
+  },
   "clipboard_fallback_length": 120,
   "protect_non_text_clip": true
 }

@@ -20,7 +20,7 @@ namespace CursorCast.Net
         Unconfigured
     }
 
-    public sealed class PollClient : IDisposable
+    public sealed class PollClient : IMessageClient
     {
         private const int DedupCapacity = 128;
 

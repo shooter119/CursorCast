@@ -52,6 +52,14 @@ make all
 
 ## 首次配对与部署指南
 
+CursorCast 支持两种中继模式（均保留端到端 `AES-256-GCM` 加密）：
+
+- **模式 A（推荐 · 0 费用免 VPS）**：使用 **华为云 IoTDA 免费版（标准 443 端口 MQTT over WSS）** + **腾讯云 EdgeOne Pages / 阿里云 ESA Pages** 托管前端 PWA，免域名、免备案、Windows 端不开任何本地端口。详细步骤见 **[docs/iotda-setup.md](docs/iotda-setup.md)**。
+  ```bash
+  make pages && make win   # 生成 dist-pages/ 静态站点与 bin/CursorCast.exe
+  ```
+- **模式 B（自建 VPS 中继）**：按以下 1～4 步部署 `cursorcast-server`：
+
 ### 1. 服务端初始化（一次性生成密钥）
 
 将 `cursorcast-server-linux-amd64` 上传至服务器 `/opt/cursorcast/cursorcast-server` 后执行：

@@ -1,5 +1,6 @@
-import { RelayApiClient } from './api';
-import { deriveKeys } from './crypto';
+import { RelayApiClient, type TransportMode } from './api';
+import { base64UrlToBytes, bytesToBase64Url, deriveKeys } from './crypto';
+import { type IotdaConfig, normalizeEndpoint } from './mqtt';
 import {
   hasActiveTextSelection,
   isInteractiveTarget,
@@ -22,6 +23,8 @@ interface Preferences {
 }
 
 const STORAGE_KEY_MASTER = 'cc_master_key_v1';
+const STORAGE_KEY_TRANSPORT = 'cc_transport_v1';
+const STORAGE_KEY_IOTDA = 'cc_iotda_cfg_v1';
 const STORAGE_KEY_PREFS = 'cc_prefs_v1';
 const STORAGE_KEY_HISTORY = 'cc_history_v1';
 const MAX_HISTORY = 10;
@@ -50,8 +53,15 @@ export class ComposerController {
   private readonly modalHistory: HTMLElement;
   private readonly pairInput: HTMLInputElement;
   private readonly pairError: HTMLElement;
+  private readonly pairModeDesc: HTMLElement;
+  private readonly pairIotdaFields: HTMLElement;
+  private readonly pairEndpointInput: HTMLInputElement;
+  private readonly pairDeviceIdInput: HTMLInputElement;
+  private readonly pairDeviceSecretInput: HTMLInputElement;
+  private readonly transportButtons: NodeListOf<HTMLButtonElement>;
   private readonly historyList: HTMLElement;
 
+  private selectedTransport: TransportMode = 'iotda';
   private prefs: Preferences;
   private history: string[] = [];
   private isComposing = false;
@@ -86,6 +96,16 @@ export class ComposerController {
     this.modalHistory = document.getElementById('modal-history')!;
     this.pairInput = document.getElementById('pair-key-input') as HTMLInputElement;
     this.pairError = document.getElementById('pair-error')!;
+    this.pairModeDesc = document.getElementById('pair-mode-desc')!;
+    this.pairIotdaFields = document.getElementById('pair-iotda-fields')!;
+    this.pairEndpointInput = document.getElementById('pair-iotda-endpoint') as HTMLInputElement;
+    this.pairDeviceIdInput = document.getElementById('pair-iotda-device-id') as HTMLInputElement;
+    this.pairDeviceSecretInput = document.getElementById(
+      'pair-iotda-device-secret'
+    ) as HTMLInputElement;
+    this.transportButtons = document.querySelectorAll<HTMLButtonElement>(
+      '.segment-btn[data-transport]'
+    );
     this.historyList = document.getElementById('history-list')!;
 
     this.prefs = this.loadPrefs();
@@ -93,6 +113,15 @@ export class ComposerController {
   }
 
   public async init(): Promise<void> {
+    this.api.setStatusPushHandler((state) => {
+      if (state === 'online') {
+        this.updatePcStatus('online', '在线');
+      } else if (state === 'locked') {
+        this.updatePcStatus('locked', '锁屏');
+      } else {
+        this.updatePcStatus('offline', '离线');
+      }
+    });
     this.bindEvents();
     this.renderPrefs();
     this.syncDraftUi();
@@ -160,19 +189,76 @@ export class ComposerController {
     this.textarea.classList.toggle('has-content', hasContent);
   }
 
+  private loadStoredIotdaConfig(): IotdaConfig | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_IOTDA);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<IotdaConfig>;
+      if (parsed.endpoint && parsed.deviceId && parsed.deviceSecret) {
+        return {
+          endpoint: parsed.endpoint,
+          deviceId: parsed.deviceId,
+          deviceSecret: parsed.deviceSecret,
+          upTopic: parsed.upTopic,
+          downTopic: parsed.downTopic,
+        };
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+    return null;
+  }
+
   private async bootstrapPairing(): Promise<void> {
-    // 1. Check URL Hash #k=<M>
+    // 1. Check URL Hash (#cfg=<base64url(json)> for IoTDA or #k=<M> for Relay)
     const hash = window.location.hash;
-    if (hash && hash.includes('k=')) {
+    if (hash && (hash.includes('cfg=') || hash.includes('k='))) {
       const params = new URLSearchParams(hash.replace(/^#/, ''));
+      const cfgB64 = params.get('cfg');
       const keyFromHash = params.get('k');
       // Immediately scrub hash from browser address bar & history
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
+
+      if (cfgB64) {
+        try {
+          const decoded = new TextDecoder().decode(base64UrlToBytes(cfgB64));
+          const parsed = JSON.parse(decoded) as {
+            k?: string;
+            endpoint?: string;
+            deviceId?: string;
+            deviceSecret?: string;
+            upTopic?: string;
+            downTopic?: string;
+          };
+          if (parsed.k && parsed.endpoint && parsed.deviceId && parsed.deviceSecret) {
+            const derived = await deriveKeys(parsed.k);
+            const iotdaCfg: IotdaConfig = {
+              endpoint: normalizeEndpoint(parsed.endpoint),
+              deviceId: parsed.deviceId.trim(),
+              deviceSecret: parsed.deviceSecret.trim(),
+              upTopic: parsed.upTopic?.trim() || undefined,
+              downTopic: parsed.downTopic?.trim() || undefined,
+            };
+            localStorage.setItem(STORAGE_KEY_MASTER, parsed.k.trim());
+            localStorage.setItem(STORAGE_KEY_TRANSPORT, 'iotda');
+            localStorage.setItem(STORAGE_KEY_IOTDA, JSON.stringify(iotdaCfg));
+            this.api.setKeys(derived);
+            this.api.configureIotdaMode(iotdaCfg);
+            this.showBadge('配对成功', 'success');
+            return;
+          }
+        } catch (err) {
+          this.showBadge(err instanceof Error ? err.message : '配对链接无效', 'error');
+        }
+      }
+
       if (keyFromHash) {
         try {
           const derived = await deriveKeys(keyFromHash);
           localStorage.setItem(STORAGE_KEY_MASTER, keyFromHash.trim());
+          localStorage.setItem(STORAGE_KEY_TRANSPORT, 'relay');
           this.api.setKeys(derived);
+          this.api.configureRelayMode();
           this.showBadge('配对成功', 'success');
           return;
         } catch (err) {
@@ -182,12 +268,24 @@ export class ComposerController {
     }
 
     // 2. Load from localStorage
-    const saved = localStorage.getItem(STORAGE_KEY_MASTER);
-    if (saved) {
+    const savedKey = localStorage.getItem(STORAGE_KEY_MASTER);
+    const savedMode = localStorage.getItem(STORAGE_KEY_TRANSPORT) as TransportMode | null;
+    const savedIotda = this.loadStoredIotdaConfig();
+
+    if (savedKey) {
       try {
-        const derived = await deriveKeys(saved);
-        this.api.setKeys(derived);
-        return;
+        const derived = await deriveKeys(savedKey);
+        if (savedMode === 'iotda' || (!savedMode && savedIotda)) {
+          if (savedIotda) {
+            this.api.setKeys(derived);
+            this.api.configureIotdaMode(savedIotda);
+            return;
+          }
+        } else {
+          this.api.setKeys(derived);
+          this.api.configureRelayMode();
+          return;
+        }
       } catch {
         localStorage.removeItem(STORAGE_KEY_MASTER);
       }
@@ -393,11 +491,30 @@ export class ComposerController {
 
     document.getElementById('btn-pair-cancel')!.addEventListener('click', () => this.closeModals());
     document.getElementById('btn-pair-save')!.addEventListener('click', () => void this.handleSavePairKey());
+    document.getElementById('btn-gen-key')!.addEventListener('click', () => {
+      const bytes = new Uint8Array(32);
+      globalThis.crypto.getRandomValues(bytes);
+      this.pairInput.type = 'text';
+      this.pairInput.value = bytesToBase64Url(bytes);
+      this.pairError.textContent = '已生成随机主密钥，请同步填到 Windows 端 cursorcast.json';
+    });
+    this.transportButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.transport === 'relay' ? 'relay' : 'iotda';
+        this.setPairTransportUi(mode);
+      });
+    });
     document.getElementById('btn-pair-clear')!.addEventListener('click', () => {
       localStorage.removeItem(STORAGE_KEY_MASTER);
+      localStorage.removeItem(STORAGE_KEY_TRANSPORT);
+      localStorage.removeItem(STORAGE_KEY_IOTDA);
+      this.api.configureRelayMode();
       this.api.setKeys(null);
       this.pairInput.value = '';
-      this.pairError.textContent = '已清除本地主密钥';
+      this.pairEndpointInput.value = '';
+      this.pairDeviceIdInput.value = '';
+      this.pairDeviceSecretInput.value = '';
+      this.pairError.textContent = '已清除本地配对配置';
       this.updatePcStatus('offline', '未配对');
     });
 
@@ -658,9 +775,31 @@ export class ComposerController {
     this.modalHistory.classList.add('hidden');
   }
 
+  private setPairTransportUi(mode: TransportMode): void {
+    this.selectedTransport = mode;
+    this.transportButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.transport === mode);
+    });
+    const isIotda = mode === 'iotda';
+    this.pairIotdaFields.classList.toggle('hidden', !isIotda);
+    this.pairModeDesc.textContent = isIotda
+      ? '走华为云 IoTDA 标准 443 端口 WSS 通道（免费、免备案、无需 VPS），所有文本仍由主密钥 M 端到端加密。'
+      : '使用自建 cursorcast-server 中继时，只需填入由 --init 生成的 256-bit Base64URL 主密钥 M。';
+  }
+
   private openPairModal(): void {
     this.pairError.textContent = '';
+    this.pairInput.type = 'password';
     this.pairInput.value = localStorage.getItem(STORAGE_KEY_MASTER) ?? '';
+    const savedIotda = this.loadStoredIotdaConfig();
+    this.pairEndpointInput.value = savedIotda?.endpoint ?? '';
+    this.pairDeviceIdInput.value = savedIotda?.deviceId ?? '';
+    this.pairDeviceSecretInput.value = savedIotda?.deviceSecret ?? '';
+
+    const savedMode = localStorage.getItem(STORAGE_KEY_TRANSPORT) as TransportMode | null;
+    const defaultMode: TransportMode = savedMode ?? (savedIotda ? 'iotda' : 'iotda');
+    this.setPairTransportUi(defaultMode);
+
     this.modalBackdrop.classList.remove('hidden');
     this.modalPair.classList.remove('hidden');
     this.modalSettings.classList.add('hidden');
@@ -714,13 +853,42 @@ export class ComposerController {
   private async handleSavePairKey(): Promise<void> {
     const val = this.pairInput.value.trim();
     if (!val) {
-      this.pairError.textContent = '请输入主密钥 M';
+      this.pairError.textContent = '请输入或点击“随机生成”主密钥 M';
       return;
     }
+
+    if (this.selectedTransport === 'iotda') {
+      const endpoint = normalizeEndpoint(this.pairEndpointInput.value);
+      const deviceId = this.pairDeviceIdInput.value.trim();
+      const deviceSecret = this.pairDeviceSecretInput.value.trim();
+      if (!endpoint || !deviceId || !deviceSecret) {
+        this.pairError.textContent = '请完整填写华为云接入域名、手机端设备 ID 与设备密钥';
+        return;
+      }
+      try {
+        const derived = await deriveKeys(val);
+        const iotdaCfg: IotdaConfig = { endpoint, deviceId, deviceSecret };
+        localStorage.setItem(STORAGE_KEY_MASTER, val);
+        localStorage.setItem(STORAGE_KEY_TRANSPORT, 'iotda');
+        localStorage.setItem(STORAGE_KEY_IOTDA, JSON.stringify(iotdaCfg));
+        this.api.setKeys(derived);
+        this.api.configureIotdaMode(iotdaCfg);
+        this.closeModals();
+        this.showBadge('已保存，连接华为云中…', 'success');
+        void this.refreshStatus();
+        this.tryAutoFocus();
+      } catch (err) {
+        this.pairError.textContent = err instanceof Error ? err.message : '配置或主密钥格式无效';
+      }
+      return;
+    }
+
     try {
       const derived = await deriveKeys(val);
       localStorage.setItem(STORAGE_KEY_MASTER, val);
+      localStorage.setItem(STORAGE_KEY_TRANSPORT, 'relay');
       this.api.setKeys(derived);
+      this.api.configureRelayMode();
       this.closeModals();
       this.showBadge('配对成功', 'success');
       void this.refreshStatus();

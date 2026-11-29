@@ -44,6 +44,9 @@
     <Compile Include="src\Input\UnicodeInjector.cs" />
     <Compile Include="src\Input\ClipboardInjector.cs" />
     <Compile Include="src\Input\InputDispatcher.cs" />
+    <Compile Include="src\Net\IMessageClient.cs" />
+    <Compile Include="src\Net\MqttCodec.cs" />
+    <Compile Include="src\Net\IotdaMqttClient.cs" />
     <Compile Include="src\Net\PollClient.cs" />
   </ItemGroup>
 </Project>

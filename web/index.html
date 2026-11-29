@@ -150,25 +150,72 @@
         </button>
       </div>
 
-      <div id="modal-pair" class="modal-card hidden" role="dialog" aria-label="配对主密钥">
+      <div id="modal-pair" class="modal-card hidden" role="dialog" aria-label="连接与配对">
         <div class="modal-header-row">
-          <h2>配对主密钥</h2>
+          <h2>连接与配对</h2>
           <button id="btn-pair-cancel" type="button" class="modal-close-btn">取消</button>
         </div>
-        <p class="modal-desc">
-          请输入由服务端 <code>--init</code> 生成的 256-bit Base64URL 主密钥 <code>M</code>，或直接通过配对链接打开。
+        <div class="segment-group" role="group" aria-label="中继通道模式">
+          <button type="button" class="segment-btn active" data-transport="iotda">华为云 IoTDA</button>
+          <button type="button" class="segment-btn" data-transport="relay">自建中继</button>
+        </div>
+        <p id="pair-mode-desc" class="modal-desc">
+          走华为云 IoTDA 标准 443 端口 WSS 通道（免费、免备案、无需 VPS），所有文本仍由主密钥 <code>M</code> 端到端加密。
         </p>
-        <input
-          id="pair-key-input"
-          type="password"
-          class="modal-input"
-          placeholder="粘贴主密钥 M（Base64URL）"
-          autocomplete="off"
-        />
+
+        <div id="pair-iotda-fields" class="field-stack">
+          <label class="field-group">
+            <span class="field-label">华为云接入域名（Endpoint）</span>
+            <input
+              id="pair-iotda-endpoint"
+              type="text"
+              class="modal-input"
+              placeholder="xxx.st1.iotda-device.cn-north-4.myhuaweicloud.com"
+              autocomplete="off"
+              autocapitalize="off"
+            />
+          </label>
+          <label class="field-group">
+            <span class="field-label">手机端设备 ID（Device ID）</span>
+            <input
+              id="pair-iotda-device-id"
+              type="text"
+              class="modal-input"
+              placeholder="粘贴华为云手机端设备 ID"
+              autocomplete="off"
+              autocapitalize="off"
+            />
+          </label>
+          <label class="field-group">
+            <span class="field-label">手机端设备密钥（Secret）</span>
+            <input
+              id="pair-iotda-device-secret"
+              type="password"
+              class="modal-input"
+              placeholder="粘贴华为云手机端设备密钥"
+              autocomplete="off"
+            />
+          </label>
+        </div>
+
+        <label class="field-group">
+          <span class="field-label">端到端主密钥 M（与 Windows 端一致）</span>
+          <div class="input-with-btn">
+            <input
+              id="pair-key-input"
+              type="password"
+              class="modal-input"
+              placeholder="粘贴或随机生成 256-bit 主密钥 M"
+              autocomplete="off"
+            />
+            <button id="btn-gen-key" type="button" class="inline-action-btn">随机生成</button>
+          </div>
+        </label>
+
         <p id="pair-error" class="modal-error"></p>
         <div class="modal-actions">
-          <button id="btn-pair-clear" type="button" class="modal-secondary-btn">清除本地密钥</button>
-          <button id="btn-pair-save" type="button" class="modal-primary-btn">保存配对</button>
+          <button id="btn-pair-clear" type="button" class="modal-secondary-btn">清除配置</button>
+          <button id="btn-pair-save" type="button" class="modal-primary-btn">保存并连接</button>
         </div>
       </div>
 
